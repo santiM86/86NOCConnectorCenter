@@ -597,6 +597,22 @@ async def build_info_card(device_ip: str, client_id: Optional[str] = None) -> Di
                     mac_source = "net-scan"
                 break
 
+    # Allineamento con "Porte di rete dell'apparato": se una porta risponde ora, quello è il MAC primario
+    try:
+        from routes.alert_rules import nic_ports_data
+        _nic = await nic_ports_data(device_ip, client_id)
+        _nic_active = _nic.get("active_mac")
+        if _nic_active:
+            if not primary_mac or str(primary_mac).lower().replace("-", ":") != _nic_active:
+                arp_source_ip = None
+            primary_mac = _nic_active.upper()
+            mac_source = "nic-active"
+        elif not primary_mac and _nic.get("ports"):
+            primary_mac = _nic["ports"][0]["mac"].upper()
+            mac_source = "registered"
+    except Exception:  # noqa: BLE001
+        pass
+
     device_type = _first_not_none(
         poll.get("device_class"),
         managed.get("device_type"),
