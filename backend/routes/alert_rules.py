@@ -163,6 +163,11 @@ async def set_nic_host(client_id: str, body: NicHostIn, current_user: dict = Dep
 
 @router.get("/devices/by-ip/{device_ip}/nic-ports")
 async def nic_ports(device_ip: str, client_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+    return await nic_ports_data(device_ip, client_id)
+
+
+async def nic_ports_data(device_ip: str, client_id: Optional[str] = None) -> dict:
+    """Porte di rete (MAC) dell'apparato su questo IP + quella che risponde ora."""
     from routes.user_search import _locate
     from mac_follow import is_sibling_nic as _sibling
     q = {"$or": [{"ip": device_ip}, {"ip_address": device_ip}]}
@@ -180,6 +185,11 @@ async def nic_ports(device_ip: str, client_id: Optional[str] = None, current_use
             m = norm_mac(ep.get("mac"))
             if m and (ep.get("last_seen_at") or "") > ep_seen.get(m, ""):
                 ep_seen[m] = ep.get("last_seen_at") or ""
+        arp = await db.arp_cache.find_one({"client_id": md["client_id"], "ip": device_ip, "mac": {"$nin": [None, ""]}},
+                                          {"_id": 0, "mac": 1, "last_seen": 1}, sort=[("last_seen", -1)])
+        am = norm_mac((arp or {}).get("mac"))
+        if am and str(arp.get("last_seen") or "") > ep_seen.get(am, ""):
+            ep_seen[am] = str(arp.get("last_seen") or "")
     hist = {norm_mac(h.get(k)) for h in (md.get("mac_history") or []) for k in ("from", "to")}
     macs = sorted(({norm_mac(m) for m in (md.get("nic_macs") or [])} | set(ep_seen)
                    | {m for m in hist if cur and (m == cur or _sibling(m, cur))} | ({cur} if cur else set())) - {""})

@@ -9966,3 +9966,4 @@ Health null è normale HPE (usa i sottosistemi).
 - mac_follow.is_sibling_nic: MAC con stessi primi 5 byte (ultimo byte +-8) = porte dello stesso apparato (NAS bond/failover) → salvati in nic_macs, nessun alert nic_changed, vecchi alert chiusi
 - Scheda dispositivo: sezione "Porte di rete dell apparato" (NicPortsSection, GET /api/devices/by-ip/{ip}/nic-ports) con porta che risponde ora (nic_active_mac/nic_seen) e switch/porta
 - iLO Redfish: soglie temperatura per sensore dall iLO (UpperThresholdCritical/Fatal) per sensori interni, salvo override manuale del device
+- Scheda dispositivo: MAC primario = porta di rete attiva (mac_source nic-active) o MAC registrato (registered) se nessun altra fonte

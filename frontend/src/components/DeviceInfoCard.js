@@ -617,6 +617,16 @@ export default function DeviceInfoCard({ deviceIp, clientId = null, onClose = nu
                 via scan ARP dell'agent{id.mac_arp_source_ip ? ` (${id.mac_arp_source_ip})` : ""}
               </div>
             )}
+            {id.mac_primary && id.mac_source === "nic-active" && (
+              <div className="py-1 text-[10px] text-[var(--text-secondary)] italic" data-testid="mac-primary-nic-active">
+                porta di rete che risponde ora
+              </div>
+            )}
+            {id.mac_primary && id.mac_source === "registered" && (
+              <div className="py-1 text-[10px] text-[var(--text-secondary)] italic" data-testid="mac-primary-registered">
+                MAC registrato in ARGUS (non ancora visto rispondere)
+              </div>
+            )}
             {id.mac_primary && id.mac_source === "net-scan" && (
               <div className="py-1 text-[10px] text-[var(--text-secondary)] italic">
                 via scan di rete del cliente
