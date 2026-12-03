@@ -25,8 +25,12 @@ SAFE_PATHS = frozenset({
 CONNECTOR_PREFIX = "/api/connector/"
 INGESTION_PREFIX = "/api/ingestion/"
 
+# Origini ammesse per le chiamate che modificano dati: localhost (sviluppo) e *.86bit.it.
+# Per aggiungere altri domini (es. anteprime Emergent) impostare EXTRA_ALLOWED_ORIGIN_REGEX nel .env,
+# ad esempio: .*\.emergentagent\.com|.*\.emergentcf\.cloud
+_EXTRA = os.environ.get("EXTRA_ALLOWED_ORIGIN_REGEX", "").strip()
 ALLOWED_ORIGIN_RE = re.compile(
-    r"^https?://(localhost(:\d+)?|.*\.emergentagent\.com|.*\.emergentcf\.cloud|.*\.86bit\.it)$"
+    r"^https?://(localhost(:\d+)?|.*\.86bit\.it" + (f"|{_EXTRA}" if _EXTRA else "") + r")$"
 )
 
 

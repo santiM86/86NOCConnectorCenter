@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -22,7 +21,7 @@ from port_memory import classify, is_italian_holiday, schedule_summary, _parse
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/devices", tags=["port-ai"])
-MODEL = ("openai", "gpt-5.4")
+from llm_client import llm_complete, llm_configured, llm_model_label  # noqa: E402
 
 EXPLAIN_PROMPT = """Sei un network engineer senior di un NOC di un MSP italiano. Ricevi i dati di UNA porta di uno switch: stato attuale,
 abitudini storiche (istogramma ora/giorno della settimana), dispositivo collegato di solito, PoE, eventi flap recenti, stato agente RMM
@@ -171,19 +170,14 @@ async def _switch_context(client_id: str, ip: str) -> dict:
 
 
 async def _run(kind: str, client_id: str, ip: str, idx: Optional[int], user: Optional[str]) -> dict:
-    api_key = os.environ.get("EMERGENT_LLM_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY non configurata")
-    try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-    except ImportError:
-        raise HTTPException(status_code=503, detail="Analisi AI non disponibile: libreria emergentintegrations non installata sul server")
+    if not llm_configured():
+        raise HTTPException(status_code=503, detail="Analisi AI non disponibile: chiave AI non configurata (ANTHROPIC_API_KEY o OPENAI_API_KEY nel .env)")
     ctx = await (_port_context(client_id, ip, idx) if kind == "explain" else _switch_context(client_id, ip))
-    chat = LlmChat(api_key=api_key, session_id=f"port-ai-{kind}-{client_id}-{ip}-{uuid.uuid4().hex[:8]}",
-                   system_message=(EXPLAIN_PROMPT if kind == "explain" else AUDIT_PROMPT) + _kb_instr()).with_model(*MODEL)
+    system = (EXPLAIN_PROMPT if kind == "explain" else AUDIT_PROMPT) + _kb_instr()
     t0 = _now()
     try:
-        raw = await chat.send_message(UserMessage(text=f"Analizza e rispondi con il JSON richiesto.\n\nDATI (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}"))
+        raw = await llm_complete(system, f"Analizza e rispondi con il JSON richiesto.\n\nDATI (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}",
+                                 session_id=f"port-ai-{kind}-{client_id}-{ip}-{uuid.uuid4().hex[:8]}")
     except Exception as e:  # noqa: BLE001
         logger.error(f"port-ai LLM error {ip}/{idx}: {e}")
         raise HTTPException(status_code=502, detail=f"Errore modello AI: {str(e)[:200]}")
@@ -195,7 +189,7 @@ async def _run(kind: str, client_id: str, ip: str, idx: Optional[int], user: Opt
     doc = {"id": str(uuid.uuid4()), "kind": kind, "client_id": client_id, "device_ip": ip, "idx": idx,
            "switch_name": ctx["switch"]["name"], "port_name": (ctx.get("port") or {}).get("name"),
            "created_at": _now().isoformat(), "duration_s": round((_now() - t0).total_seconds(), 1),
-           "model": f"{MODEL[0]}/{MODEL[1]}", "requested_by": user, "result": result,
+           "model": llm_model_label(), "requested_by": user, "result": result,
            "ports_analyzed": len(ctx.get("ports") or []) if kind == "audit" else 1}
     await db.port_ai_analyses.insert_one(dict(doc))
     doc.pop("_id", None)

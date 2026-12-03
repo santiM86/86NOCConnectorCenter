@@ -23,12 +23,44 @@ STATUS_FILE = REPO_DIR / "deploy_status.json"
 STARTED_AT = datetime.now(timezone.utc).isoformat()
 
 
-def _git_head() -> Optional[str]:
+def _git_head_from_files() -> Optional[str]:
+    """Legge il commit direttamente da .git, senza eseguire git.
+
+    Sotto systemd il PATH del servizio noc-backend contiene solo il venv, quindi `git`
+    non si trova: per questo /api/version restituiva commit null e il controllo del
+    deploy su GitHub falliva anche quando il deploy era riuscito.
+    """
+    git_dir = REPO_DIR / ".git"
     try:
-        out = subprocess.run(["git", "-C", str(REPO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
-        return out.stdout.strip() or None
+        head = (git_dir / "HEAD").read_text().strip()
+        if not head.startswith("ref:"):
+            return head or None
+        ref = head.split(":", 1)[1].strip()
+        ref_file = git_dir / ref
+        if ref_file.exists():
+            return ref_file.read_text().strip() or None
+        packed = git_dir / "packed-refs"
+        if packed.exists():
+            for line in packed.read_text().splitlines():
+                if line.endswith(" " + ref):
+                    return line.split(" ", 1)[0]
     except Exception:  # noqa: BLE001
-        return None
+        pass
+    return None
+
+
+def _git_head() -> Optional[str]:
+    sha = _git_head_from_files()
+    if sha:
+        return sha
+    for git in ("git", "/usr/bin/git", "/usr/local/bin/git"):
+        try:
+            out = subprocess.run([git, "-C", str(REPO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
+            if out.stdout.strip():
+                return out.stdout.strip()
+        except Exception:  # noqa: BLE001
+            continue
+    return None
 
 
 BOOT_COMMIT = _git_head()

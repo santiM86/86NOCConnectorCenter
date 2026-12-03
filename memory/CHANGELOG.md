@@ -1,3 +1,10 @@
+## 2026-12-03 — Passaggio a Claude Code
+- Rimosso `emergentintegrations` (bloccava `pip install` nel deploy dall'11/09/2026): AI via `backend/llm_client.py` (ANTHROPIC_API_KEY / OPENAI_API_KEY).
+- Rimossi script Emergent in `index.html`, plugin `visual-edits`, domini Emergent ammessi di default (CORS e origin check, ora configurabili da .env).
+- `/api/version` ora legge il commit da `.git` (sotto systemd `git` non è nel PATH → commit null → controllo deploy su GitHub sempre rosso).
+- Tolto `--extra-index-url` dell'index Emergent da requirements.txt.
+- Aggiunti `CLAUDE.md`, `.claude/settings.json`, CI sulle PR (`.github/workflows/ci.yml`), guida `docs/sviluppo-con-claude-code.md`.
+
 # 2026-06 — Traceroute nella scheda WAN cliente ora via sonda-agent (preconfigurato)
 
 ## Problema

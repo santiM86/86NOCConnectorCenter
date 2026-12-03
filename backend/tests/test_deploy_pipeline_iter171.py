@@ -87,11 +87,12 @@ def test_webhook_token_check_and_launch(client, monkeypatch):
     assert client.get("/api/webhooks/github-deploy/status?token=wrong").status_code == 403
 
 
-# ── requirements con extra-index ───────────────────────────────────────────────
-def test_requirements_extra_index():
+# ── requirements solo da PyPI pubblico (niente index privati Emergent) ─────────
+def test_requirements_public_only():
     lines = (ROOT / "backend/requirements.txt").read_text().splitlines()
-    assert lines[0].strip() == "--extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/"
-    assert any(line.startswith("emergentintegrations==") for line in lines)
+    assert not any(line.strip().startswith(("--extra-index-url", "--index-url", "-i ")) for line in lines)
+    assert not any(line.startswith("emergentintegrations") for line in lines)
+    assert any(line.startswith("anthropic==") for line in lines)
 
 
 # ── /api/version ───────────────────────────────────────────────────────────────
@@ -188,10 +189,9 @@ def test_deploy_status_boot_and_alert(tmp_path, monkeypatch):
 
 
 # ── Import AI robusti ──────────────────────────────────────────────────────────
-def test_ai_import_missing_returns_unavailable(monkeypatch):
-    for m in ("emergentintegrations", "emergentintegrations.llm", "emergentintegrations.llm.chat"):
-        monkeypatch.setitem(sys.modules, m, None)
-    monkeypatch.setenv("EMERGENT_LLM_KEY", "x")
+def test_ai_without_key_returns_unavailable(monkeypatch):
+    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LLM_PROVIDER", "EMERGENT_LLM_KEY"):
+        monkeypatch.delenv(k, raising=False)
     import incident_engine
 
     class _Coll:
@@ -210,4 +210,4 @@ def test_ai_import_missing_returns_unavailable(monkeypatch):
     with pytest.raises(incident_engine.AiUnavailable):
         asyncio.run(incident_engine.investigate("i1", "test"))
     for f in ("routes/ilo_ai.py", "routes/port_ai.py"):
-        assert "except ImportError" in (ROOT / "backend" / f).read_text()
+        assert "llm_configured()" in (ROOT / "backend" / f).read_text()
