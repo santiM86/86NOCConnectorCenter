@@ -46,7 +46,10 @@ def _recent(ts, minutes: int) -> bool:
 
 
 async def old_ip_alive(client_id: str, ip: str, mac: str, window_min: int) -> tuple[bool, str]:
-    """Il vecchio IP risponde ancora? (ping/poll recente o ARP/discovery recente con lo stesso MAC)."""
+    """Il vecchio IP risponde ancora? (controllo silenzioso, ping/poll recente o ARP/discovery recente con lo stesso MAC)."""
+    pr = await db.ip_probes.find_one({"client_id": client_id, "ip": ip}, {"_id": 0})
+    if pr and pr.get("alive") and _recent(pr.get("at"), window_min) and (not pr.get("mac") or pr["mac"] == mac):
+        return True, "risponde al controllo silenzioso"
     st = await db.device_status_state.find_one({"client_id": client_id, "device_ip": ip}, {"_id": 0})
     if st and str(st.get("reachable")).lower() == "true" and _recent(st.get("last_seen_up_at"), window_min):
         return True, "risponde al ping"
@@ -151,4 +154,59 @@ async def decide_move(client_id: str, md: dict, mac: str, cur_ip: str, new_ip: s
         await db.managed_devices.update_one({"id": md["id"]}, {"$unset": {"ip_move_pending": ""}})
         return True, f"il vecchio IP {cur_ip} non risponde da {pend['misses']} controlli consecutivi"
     await db.managed_devices.update_one({"id": md["id"]}, {"$set": {"ip_move_pending": pend}})
+    await request_silent_probe(client_id, cur_ip)
     return False, f"in verifica ({pend['misses']}/{n_req})"
+
+
+# ── Controllo silenzioso del vecchio IP ──────────────────────────────────────
+# Scan ARP/ping mirato (/32) tramite l'Agent, registrato SOLO in `ip_probes`/`lan_scan_runs(purpose=ip_probe)`:
+# non tocca device_status_state / device_poll_status / contatori ping → non puo' mai generare avvisi offline.
+PROBE_COOLDOWN_S = 240
+
+
+async def request_silent_probe(client_id: str, ip: str) -> bool:
+    try:
+        st = await db.ip_probes.find_one({"client_id": client_id, "ip": ip}, {"_id": 0, "requested_at": 1})
+        if st and _recent(st.get("requested_at"), PROBE_COOLDOWN_S // 60):
+            return False
+        from routes.agent_ws import REGISTRY
+        conns = [c for c in REGISTRY.list() if c.client_id == client_id]
+        if not conns:
+            return False
+        scan_id = uuid.uuid4().hex
+        now = datetime.now(timezone.utc).isoformat()
+        await db.lan_scan_runs.insert_one({
+            "scan_id": scan_id, "agent_id": getattr(conns[0], "agent_id", None), "client_id": client_id, "cidr": f"{ip}/32",
+            "status": "running", "started_at": now, "ended_at": None, "progress": {"done": 0, "total": 1, "found": 0},
+            "error": None, "results": [], "initiated_by": "ip_probe", "purpose": "ip_probe", "probe": {"ip": ip}})
+        await db.ip_probes.update_one({"client_id": client_id, "ip": ip},
+                                      {"$set": {"requested_at": now, "scan_id": scan_id}}, upsert=True)
+        await conns[0].send_command("lan_scan", {"scan_id": scan_id, "cidr": f"{ip}/32"}, timeout=8.0)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def on_probe_event(kind: str, run: dict, data: dict) -> None:
+    """Esito del controllo silenzioso: aggiorna solo `ip_probes`."""
+    cid, ip = run.get("client_id"), (run.get("probe") or {}).get("ip")
+    if not cid or not ip:
+        return
+    now = datetime.now(timezone.utc).isoformat()
+    if kind == "lan_scan_result" and data.get("ip") == ip and data.get("status", "alive") == "alive":
+        mac = str(data.get("mac") or "").lower().replace("-", ":") or None
+        await db.ip_probes.update_one({"client_id": cid, "ip": ip}, {"$set": {"alive": True, "mac": mac, "at": now}}, upsert=True)
+    elif kind == "lan_scan_done" and not any(r.get("ip") == ip and r.get("status", "alive") == "alive" for r in run.get("results") or []):
+        await db.ip_probes.update_one({"client_id": cid, "ip": ip}, {"$set": {"alive": False, "mac": None, "at": now}}, upsert=True)
+
+
+async def move_verification_pending(client_id: str, ip: str) -> bool:
+    """True se per questo IP e' in corso la verifica di un possibile cambio IP (stesso MAC visto altrove):
+    l'avviso offline attende l'esito, poi valgono le regole normali. Finestra limitata (N*intervallo + 10 min, min 20)."""
+    md = await db.managed_devices.find_one({"client_id": client_id, "ip": ip, "ip_move_pending": {"$exists": True}},
+                                           {"_id": 0, "ip_move_pending": 1})
+    if not md:
+        return False
+    cfg = await get_settings()
+    cap = max(20, int(cfg["move_confirm_checks"]) * int(cfg["check_interval_min"]) + 10)
+    return _recent((md.get("ip_move_pending") or {}).get("first_at"), cap)

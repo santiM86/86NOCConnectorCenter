@@ -108,7 +108,7 @@ export default function IpRepairPage() {
       <section className="rounded-xl border border-[var(--bg-border)] bg-[var(--bg-panel)] p-5">
         <h2 className="text-sm font-semibold text-white mb-3">Ripristina IP principale</h2>
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-          {Object.keys(CRV).map((k) => <Field key={k} k={k} form={form} setForm={setForm} />)}
+          {Object.keys(CRV).map((k) => <Field key={k} k={k} form={form} setForm={(f) => { setForm(f); setPlan(null); }} />)}
         </div>
         <div className="flex gap-2 mt-4">
           <button disabled={busy} onClick={() => run(true)} className="px-3 py-1.5 rounded bg-sky-600 text-white text-xs hover:bg-sky-500 transition-colors" data-testid="repair-dry-run-btn">Dry-run</button>
