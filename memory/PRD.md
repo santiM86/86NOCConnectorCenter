@@ -9997,3 +9997,6 @@ Health null è normale HPE (usa i sottosistemi).
 - Base: branch GitHub claude/ambiente-claude-code (PR #554, 8514196), niente emergentintegrations/extra-index
 - deploy_status.notify_success: Telegram via send_telegram_text (canale avvisi globale), dedup atomico per commit in github_deploy_audit (event deploy_success_notified), chiamato da finalize_on_boot
 - Test: test_deploy_success_telegram_once_per_commit (13/13 file)
+
+## P1.1 (in attesa conferma) — correlation_engine.verdict_server caso 5: l2_alive + datto_matched + datto_reliable False → icmp_filtered_datto_unreliable (non alertable). verdict_generic: riga icmp_filtered_l2 irraggiungibile (l2_alive → healthy prima). Test tests/test_correlation_icmp_filtered_p11.py 6/6
+- Brief revisione P0.1..P4.1 ricevuto: procedere un punto alla volta con conferma. Base: claude/ambiente-claude-code finché PR #554 non è unita. Deploy message confermato.

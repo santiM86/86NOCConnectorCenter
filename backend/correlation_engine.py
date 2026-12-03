@@ -436,6 +436,13 @@ def verdict_server(s: dict, ilo_power: Optional[str]) -> Dict[str, Any]:
 
     # 5) Nessun segnale Datto
     if s.get("l2_alive"):
+        # Server noto a Datto ma Datto scartato (sync vecchio / blackout di massa): di norma
+        # questi server sono "icmp_filtered" (Datto online + MAC vivo). Senza Datto affidabile
+        # il solo MAC vivo NON basta per un alert: resta operativo finche' il MAC c'e'.
+        if s.get("datto_matched") and not s.get("datto_reliable", True):
+            return _V(True, False, "none", 50, "icmp_filtered_datto_unreliable",
+                      "Ping FAIL ma MAC vivo a L2; Datto momentaneamente non affidabile (sync vecchio o "
+                      "blackout) → server considerato operativo, nessun alert finche' il MAC resta vivo.")
         return _V(False, True, "high", 55, "icmp_filtered_l2",
                   "Ping FAIL ma MAC vivo a L2 (switch/ARP) → probabilmente ICMP filtrato, device presente.")
     return _V(False, True, "high", 80, "unreachable",
