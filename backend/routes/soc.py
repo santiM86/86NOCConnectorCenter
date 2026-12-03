@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from database import db
 from deps import get_current_user
-from incident_engine import correlate, investigate
+from incident_engine import AiUnavailable, correlate, investigate
 from ueba import user_risk
 
 router = APIRouter(prefix="/api", tags=["soc"])
@@ -21,6 +21,8 @@ async def incident_investigate(incident_id: str, current_user: dict = Depends(ge
         return await investigate(incident_id, current_user.get("email") or "utente")
     except ValueError as e:
         raise HTTPException(404, str(e))
+    except AiUnavailable as e:
+        raise HTTPException(503, str(e))
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     except Exception as e:  # noqa: BLE001

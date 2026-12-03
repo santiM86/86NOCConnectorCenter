@@ -5,13 +5,44 @@ on:
     branches:
       - main
 
+concurrency:
+  group: argus-prod-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
+      - name: Checkout (per verificare il commit in esecuzione)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Trigger Server Webhook
         run: |
           echo "Triggering deployment webhook on NOC server..."
-          curl -X POST "https://argus.86bit.it/api/webhooks/github-deploy?token=${{ secrets.WEBHOOK_SECRET }}" -H "Content-Length: 0"
-          echo "Webhook triggered! Deployment is running in the background."
+          curl --fail-with-body -sS -X POST "https://argus.86bit.it/api/webhooks/github-deploy?token=${{ secrets.WEBHOOK_SECRET }}" -H "Content-Length: 0"
+          echo ""
+          echo "Webhook triggered! Waiting for the backend to run commit ${GITHUB_SHA::7}..."
+
+      - name: Verify running commit
+        env:
+          TOKEN: ${{ secrets.WEBHOOK_SECRET }}
+        run: |
+          for i in $(seq 1 60); do
+            sleep 10
+            RUNNING=$(curl -fsS --max-time 8 https://argus.86bit.it/api/version | python3 -c "import sys,json; print(json.load(sys.stdin).get('commit') or '')" 2>/dev/null || true)
+            echo "[$i/60] backend in esecuzione: ${RUNNING:0:7}"
+            # ok se gira su questo commit o su uno successivo di main (push ravvicinati)
+            if [ -n "$RUNNING" ] && { [ "$RUNNING" = "$GITHUB_SHA" ] || git merge-base --is-ancestor "$GITHUB_SHA" "$RUNNING" 2>/dev/null; }; then
+              echo "Deploy OK: backend su ${RUNNING:0:7}"
+              exit 0
+            fi
+          done
+          echo "::error::Il backend non gira sul commit ${GITHUB_SHA::7} dopo 10 minuti: deploy fallito"
+          echo "deploy_status.json:"
+          curl -sS --max-time 10 "https://argus.86bit.it/api/webhooks/github-deploy/status?token=${TOKEN}" || true
+          echo ""
+          exit 1

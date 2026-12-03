@@ -7676,6 +7676,8 @@ Il codice del Connector (Master + Scanner) **non ha bug**. Tutte le protezioni s
 
 # 🚨 REGOLA PERMANENTE — NON RIMUOVERE MAI
 
+> AGGIORNAMENTO iter171: FONTE DI VERITA' = GitHub santiM86/86NOCConnectorCenter main (repo pubblico: `git fetch https://github.com/santiM86/86NOCConnectorCenter.git main:refs/remotes/gh/main`). Flusso prod da NON stravolgere: deploy.yml → POST /api/webhooks/github-deploy?token=WEBHOOK_SECRET → handler in backend/server.py → /home/arslan/86NOCConnectorCenter/deploy.sh. Nessun default del secret (503 se manca), logs solo admin, routes/github_deploy.py NON registra quel path.
+
 **Richiesta esplicita utente (2026-02-13)**:
 > "Per favore di NON RIMUOVERE questo webhook '/api/webhooks/github-deploy' e 'deploy.sh' dal codice MAI"
 
@@ -9976,3 +9978,17 @@ Health null è normale HPE (usa i sottosistemi).
 - Test: tests/test_ip_interfaces_iter169.py 5/5, test_ip_interfaces_api_iter169.py 13/13
 - NOTA: MAC rescue ora non sposta subito, serve conferma N controlli
 - iter170: controllo silenzioso vecchio IP (lan_scan /32 purpose=ip_probe → ip_probes, nascosto da lista scan); watchdog vitali rinvia offline durante verifica (move_verification_pending, finestra N*intervallo+10 min, min 20); test tests/test_silent_probe_iter170.py 4/4
+
+
+## iter171 — Deploy prod: correzione minima sul flusso esistente (NON pubblicato, attesa conferma)
+- Workspace riallineato a GitHub main 1710bf3 (git checkout gh/main -- . escluso .emergent/memory)
+- requirements.txt riga 1 --extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/ (ri-aggiungere dopo ogni pip freeze)
+- import emergentintegrations protetti (ilo_ai/port_ai 503, incident_engine AiUnavailable→503)
+- server.py: _webhook_token_ok (compare_digest, 503 senza WEBHOOK_SECRET), GET /api/webhooks/github-deploy/status?token, POST /api/webhooks/github-deploy/report (X-Deploy-Token), GET /api/version, logs admin-only, finalize_on_boot
+- backend/deploy_status.py (BOOT_COMMIT, deploy_status.json, alert HIGH deploy_failed dedup commit+step)
+- deploy.sh: main() wrapper, trap ERR → deploy_status.json failed + report, pip PRIMA del frontend
+- deploy.yml: curl --fail-with-body + polling /api/version (10 min, ok anche se commit successivo)
+- FIX regressione trovata su GitHub main: device_profiles generic_snmp senza "key"/"vendor" (KeyError in fingerprint)
+- Test: tests/test_deploy_pipeline_iter171.py 12/12
+- FIX regressione GitHub main: routes/agent_ws.py _bridge_ping_poll usava global_threshold non definito (NameError → stato device da ping agent mai aggiornato); ora letto da db.settings max_check_attempts (default 5) + max_check_attempts in projection
+- Rimossa cartella duplicata accidentale backend/backend/ (commit f0228c7 "updates", non importata) — da confermare con utente

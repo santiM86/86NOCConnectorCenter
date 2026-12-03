@@ -140,7 +140,10 @@ async def run_analysis(client_id: str, ip: str, trigger: str = "manual", user: O
     api_key = os.environ.get("EMERGENT_LLM_KEY")
     if not api_key:
         raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY non configurata")
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+    except ImportError:
+        raise HTTPException(status_code=503, detail="Analisi AI non disponibile: libreria emergentintegrations non installata sul server")
     ctx = await _context(client_id, ip)
     if not ctx["events"] and not ctx["hardware"].get("model"):
         raise HTTPException(status_code=404, detail="Nessun evento IML/SEL né dati hardware disponibili per questo server")

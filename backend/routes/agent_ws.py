@@ -705,9 +705,12 @@ async def _bridge_ping_poll(conn: _Connection, r: Dict[str, Any]) -> None:
         cursor = db.managed_devices.find(
             {"client_id": conn.client_id, "ip": target},
             {"_id": 0, "id": 1, "status": 1, "consecutive_ping_failures": 1,
-             "last_seen_at": 1, "is_vital": 1, "device_type": 1, "mac": 1, "mac_address": 1, "follow_mac": 1, "name": 1},
+             "last_seen_at": 1, "is_vital": 1, "device_type": 1, "mac": 1, "mac_address": 1, "follow_mac": 1, "name": 1,
+             "max_check_attempts": 1},
         )
         failure_threshold = 5
+        _mca = await db.settings.find_one({"key": "max_check_attempts"}, {"_id": 0, "value": 1})
+        global_threshold = int((_mca or {}).get("value") or 5)
         rescue_candidates: list = []
         async for dev in cursor:
             failure_threshold = int(dev.get("max_check_attempts") or global_threshold)

@@ -172,7 +172,7 @@ async def _run_deploy(reason: str, actor: str, ref: str = "main") -> None:
 #  - /api/webhooks/github-deploy   (URL storica funzionante — preserva config GitHub esistente)
 #  - /api/deploy/github            (alias "nuovo" stile REST — chiamato da admin UI / CLI tools)
 # Entrambi puntano allo stesso handler. Stessa cosa per trigger/audit/health.
-@router.post("/api/webhooks/github-deploy")
+# Path /api/webhooks/github-deploy servito SOLO dall'handler a token in server.py (deploy.sh).
 @router.post("/api/deploy/github")
 async def github_deploy_webhook(
     request: Request,

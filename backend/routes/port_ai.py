@@ -174,7 +174,10 @@ async def _run(kind: str, client_id: str, ip: str, idx: Optional[int], user: Opt
     api_key = os.environ.get("EMERGENT_LLM_KEY")
     if not api_key:
         raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY non configurata")
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+    except ImportError:
+        raise HTTPException(status_code=503, detail="Analisi AI non disponibile: libreria emergentintegrations non installata sul server")
     ctx = await (_port_context(client_id, ip, idx) if kind == "explain" else _switch_context(client_id, ip))
     chat = LlmChat(api_key=api_key, session_id=f"port-ai-{kind}-{client_id}-{ip}-{uuid.uuid4().hex[:8]}",
                    system_message=(EXPLAIN_PROMPT if kind == "explain" else AUDIT_PROMPT) + _kb_instr()).with_model(*MODEL)
