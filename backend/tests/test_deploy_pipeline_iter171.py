@@ -1,21 +1,21 @@
-"""Pipeline di deploy: handler unico, log non pubblici, nessun secret hardcoded, extra-index, esito reale.
+"""Deploy produzione (flusso esistente token + deploy.sh) — iter171.
 Esegui: cd /app/backend && python -m pytest -v tests/test_deploy_pipeline_iter171.py
 """
-import hashlib
-import hmac
+import asyncio
 import json
 import os
 import re
 import subprocess
 import sys
-import time
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, "/app/backend")
 ROOT = Path("/app")
-SECRET = "test-secret-" + "x" * 24
+TOKEN = "tok-" + "z" * 28
 
 
 @pytest.fixture(scope="module")
@@ -25,191 +25,170 @@ def app():
 
 
 @pytest.fixture()
-def client(app, monkeypatch, tmp_path):
+def client(app):
     from fastapi.testclient import TestClient
-    import routes.github_deploy as gd
-    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", SECRET)
-    monkeypatch.setattr(gd, "STATE_DIR", tmp_path / ".deploy")
-    script = tmp_path / "auto-deploy.sh"
-    script.write_text("#!/bin/bash\nexit 0\n")
-    monkeypatch.setattr(gd, "DEPLOY_SCRIPT", str(script))
-    launched = []
-
-    class _R:
-        returncode, stderr = 0, ""
-    monkeypatch.setattr(gd.subprocess, "run", lambda cmd, **k: launched.append(cmd) or _R())
-    c = TestClient(app)
-    c.launched = launched
-    return c
+    return TestClient(app)
 
 
-def _sig(data: bytes) -> str:
-    return "sha256=" + hmac.new(SECRET.encode(), data, hashlib.sha256).hexdigest()
-
-
-# ── 1. Handler unico sul path ──────────────────────────────────────────────────
+# ── Handler unico sul path ─────────────────────────────────────────────────────
 def test_single_handler_on_webhook_path(app):
     hits = [r for r in app.routes if getattr(r, "path", "") == "/api/webhooks/github-deploy" and "POST" in getattr(r, "methods", set())]
-    assert len(hits) == 1, [getattr(r, "endpoint", None) for r in hits]
-    assert hits[0].endpoint.__module__ == "routes.github_deploy"
+    assert len(hits) == 1, [r.endpoint for r in hits]
+    assert hits[0].endpoint.__name__ == "github_webhook_deploy" and hits[0].endpoint.__module__ == "server"
+    src = (ROOT / "backend/routes/github_deploy.py").read_text()
+    assert '@router.post("/api/webhooks/github-deploy")' not in src
 
 
-def test_no_legacy_handler_in_server_py():
-    src = (ROOT / "backend/server.py").read_text()
-    assert not re.search(r"@app\.(post|get)\(\s*[\"']/api/webhooks/github-deploy", src)
-    assert "deploy.sh" not in src
+# ── Log non pubblico ───────────────────────────────────────────────────────────
+def test_logs_endpoint_requires_auth(client):
+    assert client.get("/api/webhooks/github-deploy-logs").status_code in (401, 403)
 
 
-# ── 2. Log/storico non pubblici ────────────────────────────────────────────────
-def test_no_public_logs_route(app):
-    assert not [r for r in app.routes if "github-deploy-logs" in getattr(r, "path", "")]
+def test_logs_endpoint_admin_only(app, client):
+    from deps import get_current_user
+    app.dependency_overrides[get_current_user] = lambda: {"role": "viewer"}
+    try:
+        assert client.get("/api/webhooks/github-deploy-logs").status_code == 403
+        app.dependency_overrides[get_current_user] = lambda: {"role": "admin"}
+        r = client.get("/api/webhooks/github-deploy-logs")
+        assert r.status_code == 200 and "Deployment Logs" in r.text
+    finally:
+        app.dependency_overrides.clear()
 
 
-@pytest.mark.parametrize("path", ["/api/webhooks/github-deploy/audit", "/api/deploy/github/audit",
-                                  "/api/webhooks/github-deploy/health", "/api/webhooks/github-deploy-logs"])
-def test_logs_and_audit_require_auth(client, path):
-    r = client.get(path)
-    assert r.status_code in (401, 403, 404, 405), (path, r.status_code)
-    assert "log" not in (r.text or "").lower() or r.status_code >= 400
-
-
-def test_status_requires_signature(client):
-    r = client.get(f"/api/deploy/github/status/{'a' * 32}")
-    assert r.status_code == 401
-
-
-# ── 3. Nessun secret hardcoded / 503 senza secret ──────────────────────────────
+# ── Nessun secret hardcoded, 503 senza secret, compare_digest ──────────────────
 def test_no_hardcoded_secrets_in_code():
-    files = list((ROOT / "backend").rglob("*.py")) + list((ROOT / "scripts").glob("*.sh")) + list((ROOT / ".github").rglob("*.yml"))
-    bad = []
-    for f in files:
-        if "/tests/" in str(f) or "node_modules" in str(f):
-            continue
-        t = f.read_text(errors="ignore")
-        if "NOC-deploy-token" in t or re.search(r"(WEBHOOK_SECRET|DEPLOY_SECRET)[\"']\s*,\s*[\"'][^\"']+[\"']", t):
-            bad.append(str(f))
+    files = list((ROOT / "backend").glob("*.py")) + list((ROOT / "backend/routes").glob("*.py")) + [ROOT / "deploy.sh"] \
+        + list((ROOT / ".github/workflows").glob("*.yml"))
+    bad = [str(f) for f in files if "NOC-deploy-token" in f.read_text(errors="ignore")
+           or re.search(r"environ\.get\(\s*[\"'](WEBHOOK_SECRET|GITHUB_WEBHOOK_SECRET)[\"']\s*,\s*[\"'][^\"']+[\"']", f.read_text(errors="ignore"))]
     assert not bad, bad
+    assert "compare_digest" in (ROOT / "backend/server.py").read_text()
 
 
-def test_endpoints_503_without_secret(client, monkeypatch):
-    monkeypatch.delenv("GITHUB_WEBHOOK_SECRET", raising=False)
-    assert client.post("/api/webhooks/github-deploy", content=b"{}").status_code == 503
-    assert client.post("/api/deploy/github/ci", content=b"{}").status_code == 503
-    t = str(int(time.time()))
-    assert client.get(f"/api/deploy/github/status/{'a' * 32}", headers={"X-Argus-Timestamp": t}).status_code == 503
+def test_webhook_503_without_secret(client, monkeypatch):
+    monkeypatch.delenv("WEBHOOK_SECRET", raising=False)
+    assert client.post("/api/webhooks/github-deploy?token=x").status_code == 503
+    assert client.get("/api/webhooks/github-deploy/status?token=x").status_code == 503
 
 
-# ── 4. requirements con extra-index Emergent ───────────────────────────────────
+def test_webhook_token_check_and_launch(client, monkeypatch):
+    import server
+    monkeypatch.setenv("WEBHOOK_SECRET", TOKEN)
+    launched = []
+    monkeypatch.setattr(server.subprocess, "Popen", lambda cmd, **k: launched.append(cmd))
+    assert client.post("/api/webhooks/github-deploy").status_code == 403
+    assert client.post("/api/webhooks/github-deploy?token=wrong").status_code == 403
+    assert not launched
+    r = client.post(f"/api/webhooks/github-deploy?token={TOKEN}")
+    assert r.status_code == 200 and launched == [["/bin/bash", "/home/arslan/86NOCConnectorCenter/deploy.sh"]]
+    st = client.get(f"/api/webhooks/github-deploy/status?token={TOKEN}")
+    assert st.status_code == 200 and "running_commit" in st.json()
+    assert client.get("/api/webhooks/github-deploy/status?token=wrong").status_code == 403
+
+
+# ── requirements con extra-index ───────────────────────────────────────────────
 def test_requirements_extra_index():
     lines = (ROOT / "backend/requirements.txt").read_text().splitlines()
     assert lines[0].strip() == "--extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/"
     assert any(line.startswith("emergentintegrations==") for line in lines)
 
 
-# ── 5. CI: firma, anti-replay, lancio, stato, report con alert ─────────────────
-def test_ci_flow_and_failure_alert(app, monkeypatch, tmp_path):
-    import asyncio
-    import httpx
-    from motor.motor_asyncio import AsyncIOMotorClient
-    import routes.github_deploy as gd
-    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", SECRET)
-    monkeypatch.setattr(gd, "STATE_DIR", tmp_path / ".deploy")
-    script = tmp_path / "auto-deploy.sh"
-    script.write_text("#!/bin/bash\nexit 0\n")
-    monkeypatch.setattr(gd, "DEPLOY_SCRIPT", str(script))
-    launched, alerts = [], []
-
-    class _R:
-        returncode, stderr = 0, ""
-    monkeypatch.setattr(gd.subprocess, "run", lambda cmd, **k: launched.append(cmd) or _R())
-
-    async def _alert(st):
-        alerts.append(st)
-    monkeypatch.setattr(gd, "_deploy_alert", _alert)
-
-    async def main():
-        tdb = AsyncIOMotorClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
-        monkeypatch.setattr(gd, "db", tdb)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-            sha = "a" * 40
-            body = json.dumps({"sha": sha, "ts": int(time.time()), "run_id": "1", "actor": "t"}).encode()
-            assert (await c.post("/api/deploy/github/ci", content=body, headers={"X-Argus-Signature": "sha256=bad"})).status_code == 401
-            old = json.dumps({"sha": sha, "ts": int(time.time()) - 3600}).encode()
-            assert (await c.post("/api/deploy/github/ci", content=old, headers={"X-Argus-Signature": _sig(old)})).status_code == 401
-            r = await c.post("/api/deploy/github/ci", content=body, headers={"X-Argus-Signature": _sig(body)})
-            assert r.status_code == 202, r.text
-            did = r.json()["deploy_id"]
-            assert launched and launched[-1][-1] == f"noc-deploy@{did}.service"
-            body2 = json.dumps({"sha": "b" * 40, "ts": int(time.time())}).encode()
-            assert (await c.post("/api/deploy/github/ci", content=body2, headers={"X-Argus-Signature": _sig(body2)})).status_code == 409
-            st = gd.read_status(did)
-            gd._write_status(did, {**st, "status": "failed", "exit_code": 2, "step": "pip", "error": "pip install fallito"})
-            t = str(int(time.time()))
-            s = await c.get(f"/api/deploy/github/status/{did}", headers={"X-Argus-Timestamp": t, "X-Argus-Signature": _sig(f"{did}:{t}".encode())})
-            assert s.status_code == 200 and s.json()["status"] == "failed" and s.json()["exit_code"] == 2
-            assert "report_token" not in s.json()
-            assert (await c.post("/api/deploy/github/report", json={"deploy_id": did, "token": "wrong"})).status_code == 401
-            assert not alerts
-            r = await c.post("/api/deploy/github/report", json={"deploy_id": did, "token": st["report_token"]})
-            assert r.status_code == 200 and len(alerts) == 1 and alerts[0]["step"] == "pip"
-            # report ripetuto (o finalizzazione al boot) non duplica l'alert
-            await c.post("/api/deploy/github/report", json={"deploy_id": did, "token": st["report_token"]})
-            assert len(alerts) == 1
-            aud = await tdb.github_deploy_audit.find_one({"deploy_id": did, "event": "deploy_finished"}, {"_id": 0})
-            assert aud and aud["exit_code"] == 2
-            await tdb.github_deploy_audit.delete_many({"deploy_id": did})
-    asyncio.run(main())
+# ── /api/version ───────────────────────────────────────────────────────────────
+def test_version_endpoint(client):
+    r = client.get("/api/version")
+    head = subprocess.run(["git", "-C", "/app", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert r.status_code == 200 and r.json()["commit"] == head and r.json()["started_at"]
 
 
-def test_deploy_alert_is_high_with_telegram(monkeypatch):
-    import asyncio
-    import routes.github_deploy as gd
-    import mac_follow
-    got = []
-
-    async def _emit(al):
-        got.append(al)
-    monkeypatch.setattr(mac_follow, "_emit", _emit)
-    asyncio.run(gd._deploy_alert({"step": "pip", "exit_code": 2, "error": "pip install fallito", "target_sha": "a" * 40}))
-    assert got and got[0]["severity"] == "high" and got[0]["force_telegram"] and "pip" in got[0]["title"]
+def test_workflow_fails_if_commit_not_running():
+    wf = (ROOT / ".github/workflows/deploy.yml").read_text()
+    assert "--fail-with-body" in wf and "/api/version" in wf and "exit 1" in wf and "github-deploy/status" in wf
+    assert "secrets.WEBHOOK_SECRET" in wf
 
 
-# ── 6. auto-deploy.sh: pip KO → stop con errore chiaro, niente build/restart ───
-def test_script_stops_on_pip_failure(tmp_path):
+# ── deploy.sh: pip KO → errore chiaro, stato failed, alert, niente build/restart ──
+class _Capture(BaseHTTPRequestHandler):
+    calls = []
+
+    def do_POST(self):  # noqa: N802
+        _Capture.calls.append(dict(self.headers))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"alert_sent": true}')
+
+    def log_message(self, *a):
+        pass
+
+
+def test_deploy_sh_stops_on_pip_failure(tmp_path):
     origin, repo = tmp_path / "origin.git", tmp_path / "repo"
-    sh = lambda *a, cwd=None: subprocess.run(a, cwd=cwd, check=True, capture_output=True)
-    sh("git", "init", "--bare", "-b", "main", str(origin))
-    sh("git", "clone", str(origin), str(repo))
-    (repo / "backend").mkdir()
+    git = lambda *a, cwd=None: subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=cwd, check=True, capture_output=True)
+    git("init", "--bare", "-b", "main", str(origin))
+    git("clone", str(origin), str(repo))
+    (repo / "backend/venv/bin").mkdir(parents=True)
     (repo / "backend/requirements.txt").write_text("emergentintegrations==0.2.0\n")
     (repo / "frontend").mkdir()
     (repo / "frontend/package.json").write_text("{}")
-    sh("git", "-c", "user.email=t@t", "-c", "user.name=t", "add", ".", cwd=repo)
-    sh("git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "x", cwd=repo)
-    sh("git", "push", "origin", "HEAD:main", cwd=repo)
-    venv = tmp_path / "venv/bin"
-    venv.mkdir(parents=True)
-    (venv / "pip").write_text("#!/bin/bash\necho 'ERROR: No matching distribution found for emergentintegrations==0.2.0'\nexit 1\n")
-    (venv / "pip").chmod(0o755)
-    fakebin = tmp_path / "bin"
-    fakebin.mkdir()
-    for tool in ("yarn", "sudo"):
-        (fakebin / tool).write_text(f"#!/bin/bash\necho CALLED >> {tmp_path}/{tool}.called\n")
-        (fakebin / tool).chmod(0o755)
-    env = {**os.environ, "NOC_REPO_DIR": str(repo), "NOC_BACKEND_PIP": str(venv / "pip"), "NOC_DEPLOY_STATE_DIR": str(tmp_path / "st"),
-           "NOC_REPORT_URL": "http://127.0.0.1:9/none", "PATH": f"{fakebin}:{os.environ['PATH']}"}
-    did = "c" * 32
-    r = subprocess.run(["bash", "/app/scripts/auto-deploy.sh", did], env=env, capture_output=True, text=True, timeout=60)
-    assert r.returncode == 2, r.stdout + r.stderr
-    st = json.loads((tmp_path / "st" / f"{did}.json").read_text())
-    assert st["status"] == "failed" and st["step"] == "pip" and "pip install fallito" in st["error"]
-    assert "No matching distribution" in (tmp_path / "st" / f"{did}.log").read_text()
-    assert not (tmp_path / "yarn.called").exists() and not (tmp_path / "sudo.called").exists()
+    (repo / ".gitignore").write_text("backend/venv/\nbackend/.env\ndeploy.log\ndeploy_status.json\n")
+    git("add", ".", cwd=repo)
+    git("commit", "-m", "x", cwd=repo)
+    git("push", "origin", "HEAD:main", cwd=repo)
+    pip = repo / "backend/venv/bin/pip"
+    pip.write_text("#!/bin/bash\necho 'ERROR: No matching distribution found for emergentintegrations==0.2.0'\nexit 1\n")
+    pip.chmod(0o755)
+    (repo / "backend/.env").write_text(f'WEBHOOK_SECRET="{TOKEN}"\n')
+    srv = HTTPServer(("127.0.0.1", 0), _Capture)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    _Capture.calls.clear()
+    env = {**os.environ, "NOC_REPO_DIR": str(repo), "HOME": str(tmp_path),
+           "NOC_DEPLOY_REPORT_URL": f"http://127.0.0.1:{srv.server_port}/report"}
+    r = subprocess.run(["bash", "/app/deploy.sh"], env=env, capture_output=True, text=True, timeout=60)
+    srv.shutdown()
+    log = (repo / "deploy.log").read_text()
+    assert r.returncode != 0, log
+    st = json.loads((repo / "deploy_status.json").read_text())
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert st["result"] == "failed" and st["step"] == "pip" and st["commit"] == head and "pip install fallito" in st["error"], st
+    assert "[ERRORE] pip install fallito" in log and "No matching distribution" in log
+    assert "Building frontend" not in log and "Restarting backend" not in log
+    assert _Capture.calls and _Capture.calls[0].get("X-Deploy-Token") == TOKEN
 
 
-# ── 7. Import AI robusti ───────────────────────────────────────────────────────
+# ── Stato al boot e alert NOC (una sola volta per commit+step) ─────────────────
+def test_deploy_status_boot_and_alert(tmp_path, monkeypatch):
+    import deploy_status as ds
+    import mac_follow
+    sent = []
+
+    async def _emit(al):
+        sent.append(al)
+    monkeypatch.setattr(mac_follow, "_emit", _emit)
+    monkeypatch.setattr(ds, "STATUS_FILE", tmp_path / "deploy_status.json")
+
+    class _Audit:
+        docs = []
+
+        async def find_one(self, q, *a):
+            return next((d for d in self.docs if d.get("key") == q.get("key")), None)
+
+        async def insert_one(self, d):
+            self.docs.append(d)
+
+    class _DB:
+        github_deploy_audit = _Audit()
+    db = _DB()
+    ds._write_status({"commit": ds.BOOT_COMMIT, "step": "restart", "result": "running"})
+    asyncio.run(ds.finalize_on_boot(db))
+    assert ds.read_status()["result"] == "success" and not sent
+    ds._write_status({"commit": "b" * 40, "step": "pip", "result": "failed", "error": "pip install fallito"})
+    assert asyncio.run(ds.alert_if_failed(db)) is True
+    assert asyncio.run(ds.alert_if_failed(db)) is False
+    assert len(sent) == 1 and sent[0]["severity"] == "high" and sent[0]["force_telegram"] and "pip" in sent[0]["title"]
+
+
+# ── Import AI robusti ──────────────────────────────────────────────────────────
 def test_ai_import_missing_returns_unavailable(monkeypatch):
-    import asyncio
     for m in ("emergentintegrations", "emergentintegrations.llm", "emergentintegrations.llm.chat"):
         monkeypatch.setitem(sys.modules, m, None)
     monkeypatch.setenv("EMERGENT_LLM_KEY", "x")

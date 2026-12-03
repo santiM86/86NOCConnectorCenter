@@ -1,0 +1,81 @@
+"""Stato del deploy di produzione (deploy.sh → deploy_status.json) e versione in esecuzione.
+
+- BOOT_COMMIT/STARTED_AT: commit git e ora di avvio di QUESTO processo backend (GET /api/version).
+- deploy.sh scrive deploy_status.json (commit, ora, step, esito) nella root del repo.
+- Se deploy.sh fallisce chiama il backend (report) → alert HIGH al NOC (Telegram), una volta per commit+step.
+- Al boot: un deploy rimasto "restarting" sullo stesso commit in esecuzione viene chiuso come riuscito.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+REPO_DIR = Path(__file__).resolve().parents[1]
+STATUS_FILE = REPO_DIR / "deploy_status.json"
+STARTED_AT = datetime.now(timezone.utc).isoformat()
+
+
+def _git_head() -> Optional[str]:
+    try:
+        out = subprocess.run(["git", "-C", str(REPO_DIR), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
+        return out.stdout.strip() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+BOOT_COMMIT = _git_head()
+
+
+def read_status() -> Optional[dict]:
+    try:
+        return json.loads(STATUS_FILE.read_text())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _write_status(st: dict) -> None:
+    tmp = STATUS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st))
+    os.replace(tmp, STATUS_FILE)
+
+
+async def alert_if_failed(db) -> bool:
+    """Alert HIGH al NOC se l'ultimo deploy e' fallito (dedup per commit+step). True se inviato."""
+    st = read_status()
+    if not st or st.get("result") != "failed":
+        return False
+    key = f"{st.get('commit')}:{st.get('step')}"
+    if await db.github_deploy_audit.find_one({"event": "deploy_failed_alert", "key": key}, {"_id": 1}):
+        return False
+    await db.github_deploy_audit.insert_one({"event": "deploy_failed_alert", "key": key, "status": st,
+                                             "at": datetime.now(timezone.utc).isoformat()})
+    from mac_follow import _emit
+    await _emit({
+        "id": str(uuid.uuid4()), "client_id": "__noc__", "client_name": "ARGUS Center", "device_ip": "argus.86bit.it",
+        "device_name": "Deploy produzione", "device_type": "server", "severity": "high", "source_type": "deploy_failed",
+        "force_telegram": True, "instant": True,
+        "title": f"Deploy produzione FALLITO allo step {st.get('step')}",
+        "message": f"{st.get('error') or 'errore non specificato'} — commit {str(st.get('commit') or '?')[:7]}. "
+                   f"Il backend resta sul codice precedente ({str(BOOT_COMMIT or '?')[:7]}). Log: deploy.log sul server.",
+        "status": "active", "acknowledged_by": None, "acknowledged_at": None, "resolved_at": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return True
+
+
+async def finalize_on_boot(db) -> None:
+    st = read_status()
+    if not st:
+        return
+    if st.get("result") == "running" and st.get("step") == "restart" and st.get("commit") and st["commit"] == BOOT_COMMIT:
+        _write_status({**st, "result": "success", "step": "done", "updated_at": datetime.now(timezone.utc).isoformat()})
+    elif st.get("result") == "failed":
+        await alert_if_failed(db)

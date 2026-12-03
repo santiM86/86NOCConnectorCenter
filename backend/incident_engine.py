@@ -125,7 +125,7 @@ def _parse_json(raw: str) -> dict:
 
 
 class AiUnavailable(RuntimeError):
-    """Libreria AI assente sul server: la funzione risponde 'non disponibile'."""
+    """Libreria AI assente sul server."""
 
 
 async def investigate(incident_id: str, user: str) -> dict:

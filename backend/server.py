@@ -122,8 +122,124 @@ async def websocket_alerts(websocket: WebSocket):
     except WebSocketDisconnect:
         manager.disconnect(websocket)
 
+# ==================== WEBHOOK ROUTES ====================
+
+import subprocess
+import hmac as _hmac
+from fastapi import Depends, HTTPException
+import deploy_status as _deploy_status
+from deps import get_current_user as _deploy_current_user
+
+
+def _webhook_token_ok(token) -> bool:
+    """Token del webhook di deploy: nessun default, confronto a tempo costante. 503 se WEBHOOK_SECRET manca."""
+    secret = os.environ.get("WEBHOOK_SECRET")
+    if not secret:
+        raise HTTPException(status_code=503, detail="WEBHOOK_SECRET non configurato nel backend .env")
+    return _hmac.compare_digest(str(token or ""), secret)
+
+
+@app.post("/api/webhooks/github-deploy")
+async def github_webhook_deploy(request: Request):
+    token = request.query_params.get("token")
+    if not _webhook_token_ok(token):
+        return Response(content='{"detail":"Invalid or missing webhook token"}', status_code=403, media_type="application/json")
+    
+    # Run the deployment bash script in a detached background process so it doesn't block
+    script_path = "/home/arslan/86NOCConnectorCenter/deploy.sh"
+    try:
+        subprocess.Popen(["/bin/bash", script_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"message": "Deployment script started in the background"}
+    except Exception as e:
+        logger.error(f"Failed to start deploy script: {e}")
+        return Response(content='{"detail":"Internal Server Error starting script"}', status_code=500, media_type="application/json")
+
+
+@app.get("/api/webhooks/github-deploy/status")
+async def github_deploy_status(request: Request):
+    """deploy_status.json (commit, ora, step, esito) per GitHub Actions: protetto dallo stesso token."""
+    if not _webhook_token_ok(request.query_params.get("token")):
+        return Response(content='{"detail":"Invalid or missing webhook token"}', status_code=403, media_type="application/json")
+    return {"deploy_status": _deploy_status.read_status(), "running_commit": _deploy_status.BOOT_COMMIT,
+            "started_at": _deploy_status.STARTED_AT}
+
+
+@app.post("/api/webhooks/github-deploy/report")
+async def github_deploy_report(request: Request):
+    """Chiamato da deploy.sh quando uno step fallisce: alert HIGH al NOC (letto da deploy_status.json)."""
+    if not _webhook_token_ok(request.headers.get("X-Deploy-Token")):
+        return Response(content='{"detail":"Invalid or missing webhook token"}', status_code=403, media_type="application/json")
+    return {"alert_sent": await _deploy_status.alert_if_failed(db)}
+
+
+@app.get("/api/version")
+async def running_version():
+    """Commit git in esecuzione (letto all'avvio del backend) e ora di avvio del processo."""
+    return {"commit": _deploy_status.BOOT_COMMIT, "started_at": _deploy_status.STARTED_AT}
+
+from fastapi.responses import HTMLResponse
+
+@app.get("/api/webhooks/github-deploy-logs")
+async def github_deploy_logs(current_user: dict = Depends(_deploy_current_user)):
+    if (current_user.get("role") or "").lower() not in ("admin", "superadmin"):
+        raise HTTPException(status_code=403, detail="admin only")
+    log_path = "/home/arslan/86NOCConnectorCenter/deploy.log"
+    content = "Log file not found."
+    if os.path.exists(log_path):
+        try:
+            with open(log_path, "r", encoding="utf-8") as f:
+                content = f.read()
+        except Exception as e:
+            content = f"Error reading log: {e}"
+            
+    html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>Deploy Logs</title>
+        <meta http-equiv="refresh" content="3">
+        <style>
+            body {{ background-color: #1e1e1e; color: #00ff00; font-family: monospace; padding: 20px; }}
+            pre {{ white-space: pre-wrap; word-wrap: break-word; }}
+        </style>
+        <script>
+            window.onload = function() {{
+                window.scrollTo(0, document.body.scrollHeight);
+            }}
+        </script>
+    </head>
+    <body>
+        <h2>Deployment Logs (auto-refreshing)</h2>
+        <pre>{content}</pre>
+    </body>
+    </html>
+    """
+    return HTMLResponse(content=html)
 
 # ==================== ROOT ROUTES ====================
+
+import hashlib
+
+@app.get("/ping")
+async def ping():
+    hasher = hashlib.md5()
+    # Walk through the ROOT_DIR to compute the checksum of all project files
+    for root_dir, dirs, files in os.walk(ROOT_DIR):
+        # Exclude common cache and version control directories to avoid unstable checksums
+        dirs[:] = [d for d in dirs if d not in ('.git', '__pycache__', 'venv', 'env', 'node_modules', '.pytest_cache')]
+        for file in sorted(files):
+            filepath = os.path.join(root_dir, file)
+            try:
+                with open(filepath, 'rb') as f:
+                    hasher.update(f.read())
+            except Exception:
+                pass
+    
+    return {
+        "message": "pong",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "checksum": hasher.hexdigest()
+    }
 
 @app.get("/api/")
 async def root():
@@ -477,10 +593,9 @@ for _noisy in ("httpx", "httpcore", "httpcore.http11", "httpcore.connection",
 async def startup_event():
     """Start background services and ensure DB indexes on application startup."""
     try:
-        from routes.github_deploy import finalize_pending_on_boot
-        await finalize_pending_on_boot()
+        await _deploy_status.finalize_on_boot(db)
     except Exception as _e_dep:  # noqa: BLE001
-        logger.warning(f"deploy finalize on boot: {_e_dep}")
+        logger.warning(f"deploy status on boot: {_e_dep}")
     # Create MongoDB indexes for performance
     try:
         await db.alerts.create_index([("client_id", 1), ("created_at", -1)])

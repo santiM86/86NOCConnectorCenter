@@ -1,37 +1,50 @@
 """
-github_deploy.py — UNICO punto di deploy automatico del Center (argus.86bit.it)
-================================================================================
+github_deploy.py — Webhook GitHub per auto-deploy del Center
+============================================================
 
-Flusso consigliato (GitHub Actions con esito reale):
-  1. .github/workflows/deploy.yml firma (HMAC-SHA256, secret condiviso) e chiama
-     POST /api/deploy/github/ci  {sha, ref, run_id, actor, ts}  → 202 {deploy_id}
-  2. Il backend lancia scripts/auto-deploy.sh <deploy_id> tramite l'unit systemd
-     `noc-deploy@<id>.service` (cgroup separato: sopravvive al restart di noc-backend).
-  3. Lo script scrive lo stato step-by-step in .deploy/<id>.json e a fine corsa
-     notifica il backend (POST /api/deploy/github/report, token monouso del deploy).
-  4. Il workflow interroga GET /api/deploy/github/status/<id> (firmato HMAC) finché
-     il deploy finisce: fallisce se exit code != 0, healthcheck KO o se il backend
-     in esecuzione non e' sul commit richiesto.
+Quando l'utente fa "Save to GitHub" da Emergent (o un push manuale da
+qualsiasi client) sul branch `main`, GitHub chiama questo endpoint che:
 
-Compatibilita': POST /api/webhooks/github-deploy (webhook nativo GitHub, firma
-X-Hub-Signature-256) resta disponibile e usa lo stesso lancio.
+  1. Verifica la firma HMAC-SHA256 del payload usando GITHUB_WEBHOOK_SECRET
+     (impostata sia in repo Settings → Webhooks sia in backend/.env).
+  2. Filtra solo eventi `push` sul branch `refs/heads/main`.
+  3. Lancia in background `scripts/auto-deploy.sh` che esegue:
+       - `git pull origin main`
+       - `pip install -r backend/requirements.txt --quiet` (idempotente)
+       - `yarn install --silent` nel frontend (idempotente)
+       - `yarn build` nel frontend
+       - `sudo systemctl restart noc-backend noc-frontend`
+  4. Risponde subito HTTP 202 (l'esecuzione dura ~30-60s, GitHub timeout 10s).
 
-Sicurezza: nessun secret di default; senza GITHUB_WEBHOOK_SECRET tutti gli endpoint
-di deploy rispondono 503. Storico e log solo via endpoint admin autenticati (/audit).
+Configurazione richiesta sul server prod:
+  - GITHUB_WEBHOOK_SECRET in backend/.env (token random ≥ 32 chars).
+  - Lo stesso secret in GitHub repo → Settings → Webhooks → Add webhook:
+      URL: https://argus.86bit.it/api/webhooks/github-deploy
+      Content type: application/json
+      Secret: <stesso valore>
+      Events: Just the push event.
+  - Sudoer NOPASSWD per il restart, esempio /etc/sudoers.d/noc-deploy:
+      arslan ALL=(ALL) NOPASSWD: /bin/systemctl restart noc-backend.service
+      arslan ALL=(ALL) NOPASSWD: /bin/systemctl restart noc-frontend.service
+  - Lo script auto-deploy.sh deve essere eseguibile dall'utente del backend.
+
+Audit: ogni invocazione (success/skip/failure) viene loggata in
+`github_deploy_audit` (collection MongoDB) per troubleshooting.
+
+Endpoint manuale `POST /api/webhooks/github-deploy/trigger` (admin-only,
+autenticato JWT) permette di forzare un deploy senza aspettare il push
+GitHub — utile per ri-applicare il deploy se il primo fallisce.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
 import os
-import re
-import secrets as _secrets
 import shutil
 import subprocess
-import time
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -39,308 +52,259 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from database import db
+from .agent_ws import _now  # type: ignore  # riusa helper datetime
 from .auth import get_current_user  # type: ignore
 
 logger = logging.getLogger("noc.routes.github_deploy")
+
+# Mongo
+from motor.motor_asyncio import AsyncIOMotorClient
+_mongo_url = os.environ.get("MONGO_URL")
+_db_name = os.environ.get("DB_NAME", "test_database")
+_client = AsyncIOMotorClient(_mongo_url) if _mongo_url else None
+_db = _client[_db_name] if _client is not None else None
+
 router = APIRouter(tags=["deploy"])
 
+# Path del repo. Override-abile via env per chi installa fuori /home/arslan.
 REPO_DIR = os.environ.get("NOC_REPO_DIR", "/home/arslan/86NOCConnectorCenter")
-DEPLOY_SCRIPT = os.environ.get("NOC_DEPLOY_SCRIPT", str(Path(REPO_DIR) / "scripts" / "auto-deploy.sh"))
-STATE_DIR = Path(os.environ.get("NOC_DEPLOY_STATE_DIR", str(Path(REPO_DIR) / ".deploy")))
-DEPLOY_UNIT = "noc-deploy@{id}.service"
-MAX_SKEW_S = 300
-RUNNING_STALE_S = 20 * 60
-FINAL = {"success", "failed"}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _boot_commit() -> Optional[str]:
-    try:
-        return subprocess.run(["git", "-C", REPO_DIR, "rev-parse", "HEAD"], capture_output=True, text=True,
-                              timeout=5).stdout.strip() or None
-    except Exception:  # noqa: BLE001
-        return None
-
-
-BOOT_COMMIT = _boot_commit()  # commit del codice che questo processo backend sta eseguendo
-
-
-def _secret() -> str:
-    s = os.environ.get("GITHUB_WEBHOOK_SECRET", "")
-    if not s:
-        raise HTTPException(status_code=503, detail="GITHUB_WEBHOOK_SECRET non configurato nel backend .env")
-    return s
-
-
-def _sign(secret: str, data: bytes) -> str:
-    return "sha256=" + hmac.new(secret.encode("utf-8"), data, hashlib.sha256).hexdigest()
+DEPLOY_SCRIPT = os.environ.get(
+    "NOC_DEPLOY_SCRIPT",
+    str(Path(REPO_DIR) / "scripts" / "auto-deploy.sh"),
+)
 
 
 def _verify_signature(body: bytes, signature: Optional[str], secret: str) -> bool:
-    return bool(signature) and signature.startswith("sha256=") and hmac.compare_digest(_sign(secret, body), signature)
+    """Verifica HMAC-SHA256 header `X-Hub-Signature-256: sha256=<hex>`.
+
+    GitHub firma il body raw del POST con il secret condiviso. Usiamo
+    `hmac.compare_digest` per evitare timing attacks.
+    """
+    if not signature or not signature.startswith("sha256="):
+        return False
+    expected = "sha256=" + hmac.new(
+        secret.encode("utf-8"), body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature)
 
 
-def _check_ts(ts: Any) -> None:
+async def _run_deploy(reason: str, actor: str, ref: str = "main") -> None:
+    """Esegue lo script auto-deploy.sh in background. NON propaga errori
+    (li logga soltanto in audit collection) perché viene chiamato come
+    background task fire-and-forget.
+    """
+    started = _now()
+    audit_id: Optional[str] = None
     try:
-        if abs(time.time() - float(ts)) > MAX_SKEW_S:
-            raise ValueError
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=401, detail="timestamp mancante o scaduto")
+        # Audit "started"
+        if _db is not None:
+            res = await _db.github_deploy_audit.insert_one({
+                "event": "deploy_started",
+                "reason": reason,
+                "actor": actor,
+                "ref": ref,
+                "started_at": started.isoformat(),
+                "deploy_script": DEPLOY_SCRIPT,
+                "repo_dir": REPO_DIR,
+            })
+            audit_id = str(res.inserted_id)
 
+        if not Path(DEPLOY_SCRIPT).exists():
+            raise FileNotFoundError(f"deploy script non trovato: {DEPLOY_SCRIPT}")
 
-# ── Stato deploy su file (sopravvive al restart del backend) ──────────────────
-def _safe_id(deploy_id: str) -> str:
-    if not re.fullmatch(r"[a-f0-9]{32}", deploy_id or ""):
-        raise HTTPException(status_code=400, detail="deploy_id non valido")
-    return deploy_id
-
-
-def _status_path(deploy_id: str) -> Path:
-    return STATE_DIR / f"{deploy_id}.json"
-
-
-def read_status(deploy_id: str) -> Optional[dict]:
-    p = _status_path(deploy_id)
-    if not p.exists():
-        return None
-    try:
-        return json.loads(p.read_text())
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _write_status(deploy_id: str, data: dict) -> None:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    p = _status_path(deploy_id)
-    tmp = p.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, p)
-
-
-def _running_deploy() -> Optional[dict]:
-    if not STATE_DIR.exists():
-        return None
-    for p in sorted(STATE_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:5]:
+        # Eseguiamo in subprocess separato e non blocchiamo il loop.
+        proc = await asyncio.create_subprocess_exec(
+            "bash", DEPLOY_SCRIPT,
+            cwd=REPO_DIR,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+        # Timeout 300s (5 min): yarn build può essere lento al primo run.
         try:
-            st = json.loads(p.read_text())
-        except Exception:  # noqa: BLE001
-            continue
-        if st.get("status") not in FINAL and time.time() - p.stat().st_mtime < RUNNING_STALE_S:
-            return st
-    return None
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=300)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise RuntimeError("deploy timed out after 5 minutes")
 
+        log_text = stdout.decode("utf-8", errors="replace") if stdout else ""
+        # Trim log a 32KB per non saturare Mongo
+        if len(log_text) > 32_768:
+            log_text = log_text[-32_768:]
 
-def _public_status(st: dict) -> dict:
-    keys = ("deploy_id", "status", "step", "exit_code", "error", "healthy", "target_sha", "deployed_sha",
-            "reason", "created_at", "updated_at", "finished_at")
-    out = {k: st.get(k) for k in keys}
-    out["running_commit"] = BOOT_COMMIT
-    try:
-        log = (STATE_DIR / f"{st['deploy_id']}.log").read_text(errors="replace")
-        out["log_tail"] = log[-4000:]
-    except Exception:  # noqa: BLE001
-        out["log_tail"] = ""
-    return out
-
-
-async def _launch(reason: str, actor: str, target_sha: Optional[str] = None, source: str = "webhook") -> dict:
-    """Crea lo stato del deploy e lancia lo script fuori dal cgroup del backend."""
-    running = _running_deploy()
-    if running:
-        raise HTTPException(status_code=409, detail={"msg": "deploy gia' in corso", "deploy_id": running.get("deploy_id")})
-    deploy_id = uuid.uuid4().hex
-    token = _secrets.token_urlsafe(32)
-    st = {"deploy_id": deploy_id, "status": "queued", "step": "queued", "exit_code": None, "error": None, "healthy": None,
-          "target_sha": target_sha, "reason": reason, "actor": actor, "source": source, "created_at": _now(),
-          "updated_at": _now(), "report_token": token}
-    _write_status(deploy_id, st)
-    await db.github_deploy_audit.insert_one({"event": "deploy_started", "deploy_id": deploy_id, "reason": reason, "actor": actor,
-                                             "source": source, "target_sha": target_sha, "started_at": _now(),
-                                             "report_token_hash": hashlib.sha256(token.encode()).hexdigest()})
-    if not Path(DEPLOY_SCRIPT).exists():
-        await _finalize(deploy_id, {**st, "status": "failed", "exit_code": 10, "step": "launch",
-                                    "error": f"script di deploy non trovato: {DEPLOY_SCRIPT}"})
-        return {"deploy_id": deploy_id, "launched": False}
-    cmd = ["sudo", "-n", "/bin/systemctl", "start", "--no-block", DEPLOY_UNIT.format(id=deploy_id)]
-    rc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-    if rc.returncode != 0:
-        # Fallback senza unit systemd: sessione separata (il restart di noc-backend potrebbe interromperlo)
-        logger.warning("noc-deploy@ unit non disponibile (%s): fallback setsid", rc.stderr.strip()[:200])
-        subprocess.Popen(["bash", DEPLOY_SCRIPT, deploy_id], cwd=REPO_DIR, start_new_session=True,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "NOC_DEPLOY_STATE_DIR": str(STATE_DIR)})
-    return {"deploy_id": deploy_id, "launched": True}
-
-
-async def _deploy_alert(st: dict) -> None:
-    try:
-        from mac_follow import _emit
-        await _emit({
-            "id": str(uuid.uuid4()), "client_id": "__noc__", "client_name": "ARGUS Center", "device_ip": "argus.86bit.it",
-            "device_name": "Deploy produzione", "device_type": "server", "severity": "high", "source_type": "deploy_failed",
-            "force_telegram": True, "instant": True,
-            "title": f"Deploy produzione FALLITO allo step {st.get('step')} (exit {st.get('exit_code')})",
-            "message": f"{st.get('error') or 'errore non specificato'}. Commit {str(st.get('target_sha') or st.get('deployed_sha') or '?')[:7]}. "
-                       f"Il backend continua con il codice precedente finche' il deploy non va a buon fine. Dettagli: Impostazioni → Deploy (audit).",
-            "status": "active", "acknowledged_by": None, "acknowledged_at": None, "resolved_at": None, "created_at": _now(),
-        })
+        finished = _now()
+        status = "success" if proc.returncode == 0 else "failed"
+        if _db is not None:
+            await _db.github_deploy_audit.insert_one({
+                "event": "deploy_finished",
+                "status": status,
+                "exit_code": proc.returncode,
+                "reason": reason,
+                "actor": actor,
+                "ref": ref,
+                "started_at": started.isoformat(),
+                "finished_at": finished.isoformat(),
+                "duration_sec": (finished - started).total_seconds(),
+                "log": log_text,
+            })
+        logger.info("auto-deploy %s (exit=%s, dur=%.1fs)",
+                    status, proc.returncode, (finished - started).total_seconds())
     except Exception as e:  # noqa: BLE001
-        logger.error("deploy alert non inviato: %s", e)
+        logger.exception("auto-deploy failed: %s", e)
+        if _db is not None:
+            try:
+                await _db.github_deploy_audit.insert_one({
+                    "event": "deploy_failed",
+                    "status": "exception",
+                    "reason": reason,
+                    "actor": actor,
+                    "ref": ref,
+                    "started_at": started.isoformat(),
+                    "finished_at": _now().isoformat(),
+                    "error": str(e),
+                })
+            except Exception:  # noqa: BLE001
+                pass
 
 
-async def _finalize(deploy_id: str, st: dict) -> None:
-    st = {**st, "finished_at": st.get("finished_at") or _now(), "updated_at": _now(), "reported": True}
-    _write_status(deploy_id, st)
-    if await db.github_deploy_audit.find_one({"event": "deploy_finished", "deploy_id": deploy_id}, {"_id": 1}):
-        return
-    log_tail = _public_status(st).get("log_tail", "")
-    await db.github_deploy_audit.insert_one({"event": "deploy_finished", "deploy_id": deploy_id, "status": st.get("status"),
-                                             "exit_code": st.get("exit_code"), "step": st.get("step"), "error": st.get("error"),
-                                             "healthy": st.get("healthy"), "target_sha": st.get("target_sha"),
-                                             "finished_at": st["finished_at"], "started_at": st.get("created_at"), "log": log_tail})
-    if st.get("status") == "failed":
-        await _deploy_alert(st)
-
-
-async def finalize_pending_on_boot() -> None:
-    """Al boot: chiude i deploy rimasti senza report (es. script interrotto dal restart) e manda l'alert se falliti."""
-    if not STATE_DIR.exists():
-        return
-    for p in STATE_DIR.glob("*.json"):
-        try:
-            st = json.loads(p.read_text())
-        except Exception:  # noqa: BLE001
-            continue
-        if st.get("reported"):
-            continue
-        if st.get("status") in FINAL:
-            await _finalize(st["deploy_id"], st)
-        elif st.get("status") == "restarting" and st.get("deployed_sha") and st.get("deployed_sha") == BOOT_COMMIT:
-            await _finalize(st["deploy_id"], {**st, "status": "success", "exit_code": 0, "healthy": True, "step": "done"})
-
-
-# ── Endpoint ──────────────────────────────────────────────────────────────────
-@router.post("/api/deploy/github/ci")
-async def github_deploy_ci(request: Request, x_argus_signature: Optional[str] = Header(default=None)) -> JSONResponse:
-    """Chiamato da GitHub Actions. Body firmato HMAC (header X-Argus-Signature), con ts anti-replay."""
-    secret = _secret()
-    body = await request.body()
-    if not _verify_signature(body, x_argus_signature, secret):
-        raise HTTPException(status_code=401, detail="firma non valida")
-    try:
-        payload = json.loads(body.decode("utf-8"))
-    except Exception:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail="payload non JSON")
-    _check_ts(payload.get("ts"))
-    sha = str(payload.get("sha") or "")
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise HTTPException(status_code=400, detail="sha non valido")
-    res = await _launch(reason=f"GitHub Actions run {payload.get('run_id')} ({sha[:7]})", actor=str(payload.get("actor") or "github"),
-                        target_sha=sha, source="actions")
-    return JSONResponse({"ok": True, **res}, status_code=202)
-
-
-@router.get("/api/deploy/github/status/{deploy_id}")
-async def github_deploy_status(deploy_id: str, x_argus_signature: Optional[str] = Header(default=None),
-                               x_argus_timestamp: Optional[str] = Header(default=None)) -> Dict[str, Any]:
-    """Stato di un deploy per il polling del workflow. Firma HMAC di "<deploy_id>:<timestamp>"."""
-    secret = _secret()
-    _check_ts(x_argus_timestamp)
-    if not _verify_signature(f"{deploy_id}:{x_argus_timestamp}".encode(), x_argus_signature, secret):
-        raise HTTPException(status_code=401, detail="firma non valida")
-    st = read_status(_safe_id(deploy_id))
-    if not st:
-        raise HTTPException(status_code=404, detail="deploy non trovato")
-    return _public_status(st)
-
-
-@router.post("/api/deploy/github/report")
-async def github_deploy_report(request: Request) -> Dict[str, Any]:
-    """Esito finale inviato da auto-deploy.sh (token monouso del deploy)."""
-    data = await request.json()
-    deploy_id = _safe_id(str(data.get("deploy_id") or ""))
-    st = read_status(deploy_id)
-    if not st or not hmac.compare_digest(str(st.get("report_token") or ""), str(data.get("token") or "")):
-        raise HTTPException(status_code=401, detail="token non valido")
-    await _finalize(deploy_id, st)
-    return {"ok": True}
-
-
-@router.post("/api/webhooks/github-deploy")
+# v2026-02-28: il router espone i path COMPLETI (no prefix) per supportare
+# due URL diverse senza dover ri-configurare il webhook GitHub:
+#  - /api/webhooks/github-deploy   (URL storica funzionante — preserva config GitHub esistente)
+#  - /api/deploy/github            (alias "nuovo" stile REST — chiamato da admin UI / CLI tools)
+# Entrambi puntano allo stesso handler. Stessa cosa per trigger/audit/health.
+# Path /api/webhooks/github-deploy servito SOLO dall'handler a token in server.py (deploy.sh).
 @router.post("/api/deploy/github")
 async def github_deploy_webhook(
     request: Request,
     x_hub_signature_256: Optional[str] = Header(default=None),
     x_github_event: Optional[str] = Header(default=None),
+    x_github_delivery: Optional[str] = Header(default=None),
 ) -> JSONResponse:
-    """Webhook nativo GitHub (firma X-Hub-Signature-256). Path storico mantenuto."""
-    secret = _secret()
+    """Endpoint pubblico chiamato da GitHub. Sicurezza via HMAC."""
+    secret = os.environ.get("GITHUB_WEBHOOK_SECRET", "")
+    if not secret:
+        # In assenza del secret rifiutiamo TUTTO: non vogliamo eseguire
+        # subprocess su trigger non autenticati.
+        raise HTTPException(status_code=503,
+                            detail="GITHUB_WEBHOOK_SECRET non configurato nel backend .env")
+
     body = await request.body()
     if not _verify_signature(body, x_hub_signature_256, secret):
-        await db.github_deploy_audit.insert_one({"event": "signature_invalid", "github_event": x_github_event, "received_at": _now(),
-                                                 "remote": request.client.host if request.client else "?"})
+        # Log tentativo non autenticato per audit
+        if _db is not None:
+            try:
+                await _db.github_deploy_audit.insert_one({
+                    "event": "signature_invalid",
+                    "delivery_id": x_github_delivery,
+                    "github_event": x_github_event,
+                    "received_at": _now().isoformat(),
+                    "remote": request.client.host if request.client else "?",
+                })
+            except Exception:  # noqa: BLE001
+                pass
         raise HTTPException(status_code=401, detail="invalid HMAC signature")
+
+    # Ping → 200 (configurazione webhook lato GitHub)
     if x_github_event == "ping":
         return JSONResponse({"ok": True, "pong": True})
+
     if x_github_event != "push":
         return JSONResponse({"ok": True, "ignored": f"event={x_github_event}"})
+
     try:
         payload: Dict[str, Any] = json.loads(body.decode("utf-8"))
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=400, detail="payload non JSON")
+
     ref = payload.get("ref", "")
-    allowed = [r.strip() for r in os.environ.get("NOC_DEPLOY_REFS", "refs/heads/main").split(",")]
-    if ref not in allowed:
+    allowed_refs = (os.environ.get("NOC_DEPLOY_REFS", "refs/heads/main")).split(",")
+    if ref not in [r.strip() for r in allowed_refs]:
+        if _db is not None:
+            try:
+                await _db.github_deploy_audit.insert_one({
+                    "event": "branch_skipped",
+                    "ref": ref,
+                    "allowed": allowed_refs,
+                    "received_at": _now().isoformat(),
+                })
+            except Exception:  # noqa: BLE001
+                pass
         return JSONResponse({"ok": True, "skipped": ref})
+
     pusher = payload.get("pusher", {}).get("name", "?")
-    sha = payload.get("after") or payload.get("head_commit", {}).get("id")
-    res = await _launch(reason=f"push by {pusher} ({str(sha)[:7]})", actor=pusher, target_sha=sha, source="webhook")
-    return JSONResponse({"ok": True, "queued": True, **res}, status_code=202)
+    head_commit = payload.get("head_commit", {}).get("id", "")[:7]
+    reason = f"push by {pusher} ({head_commit})"
 
+    # Fire-and-forget: rispondiamo subito a GitHub (timeout webhook 10s)
+    # e lasciamo il deploy completare in background.
+    asyncio.create_task(_run_deploy(reason=reason, actor=pusher, ref=ref))
 
-def _require_admin(user: dict) -> None:
-    if (user.get("role") or "").lower() not in ("admin", "superadmin"):
-        raise HTTPException(status_code=403, detail="admin only")
+    return JSONResponse(
+        {"ok": True, "queued": True, "reason": reason},
+        status_code=202,
+    )
 
 
 @router.post("/api/webhooks/github-deploy/trigger")
 @router.post("/api/deploy/github/trigger")
-async def github_deploy_manual_trigger(current_user: dict = Depends(get_current_user)) -> JSONResponse:
-    _require_admin(current_user)
-    _secret()
+async def github_deploy_manual_trigger(
+    current_user: dict = Depends(get_current_user),
+) -> JSONResponse:
+    """Trigger manuale (admin-only) — utile quando il webhook fallisce
+    o per forzare un re-deploy. Esegue lo stesso script.
+    """
+    role = (current_user.get("role") or "").lower()
+    if role not in ("admin", "superadmin"):
+        raise HTTPException(status_code=403, detail="admin only")
     actor = current_user.get("email") or current_user.get("id") or "admin"
-    res = await _launch(reason="manual trigger", actor=actor, source="manual")
-    return JSONResponse({"ok": True, "queued": True, "actor": actor, **res}, status_code=202)
+    asyncio.create_task(_run_deploy(reason="manual trigger", actor=actor, ref="manual"))
+    return JSONResponse({"ok": True, "queued": True, "actor": actor}, status_code=202)
 
 
 @router.get("/api/webhooks/github-deploy/audit")
 @router.get("/api/deploy/github/audit")
-async def github_deploy_audit(limit: int = 20, current_user: dict = Depends(get_current_user)) -> Dict[str, Any]:
-    """Storico e log dei deploy: solo admin autenticati."""
-    _require_admin(current_user)
-    items = await db.github_deploy_audit.find({}, {"_id": 0, "report_token_hash": 0}).sort(
-        [("finished_at", -1), ("started_at", -1)]).limit(min(max(limit, 1), 100)).to_list(None)
-    return {"items": items, "count": len(items), "running_commit": BOOT_COMMIT}
+async def github_deploy_audit(
+    limit: int = 20,
+    current_user: dict = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Ritorna le ultime N entry dell'audit log di auto-deploy.
+    Utile per verificare lo storico dei deploy + i log per troubleshooting.
+    """
+    role = (current_user.get("role") or "").lower()
+    if role not in ("admin", "superadmin"):
+        raise HTTPException(status_code=403, detail="admin only")
+    if _db is None:
+        return {"items": [], "count": 0}
+    cursor = _db.github_deploy_audit.find(
+        {}, {"_id": 0}
+    ).sort("started_at", -1).limit(min(max(limit, 1), 100))
+    items = await cursor.to_list(length=None)
+    return {"items": items, "count": len(items)}
 
 
 @router.get("/api/webhooks/github-deploy/health")
 @router.get("/api/deploy/github/health")
-async def github_deploy_health(current_user: dict = Depends(get_current_user)) -> Dict[str, Any]:
-    """Pre-flight della configurazione (solo admin)."""
-    _require_admin(current_user)
+async def github_deploy_health() -> Dict[str, Any]:
+    """Pubblico: verifica setup. Comodo come pre-flight prima di
+    configurare il webhook su GitHub.
+    """
+    has_secret = bool(os.environ.get("GITHUB_WEBHOOK_SECRET"))
+    repo_ok = Path(REPO_DIR).exists()
     script_ok = Path(DEPLOY_SCRIPT).exists()
-    unit_ok = Path("/etc/systemd/system/noc-deploy@.service").exists()
+    script_exec = script_ok and os.access(DEPLOY_SCRIPT, os.X_OK)
+    git_ok = (
+        shutil.which("git") is not None
+        or any(os.path.exists(p) for p in (
+            "/usr/bin/git", "/usr/local/bin/git", "/bin/git",
+        ))
+    )
     return {
-        "ok": bool(os.environ.get("GITHUB_WEBHOOK_SECRET")) and script_ok and unit_ok and shutil.which("git") is not None,
-        "webhook_secret_configured": bool(os.environ.get("GITHUB_WEBHOOK_SECRET")),
+        "ok": has_secret and repo_ok and script_ok and script_exec and git_ok,
+        "webhook_secret_configured": has_secret,
+        "repo_dir_exists": repo_ok,
+        "repo_dir": REPO_DIR,
         "deploy_script_exists": script_ok,
-        "deploy_unit_installed": unit_ok,
-        "git_available": shutil.which("git") is not None,
-        "running_commit": BOOT_COMMIT,
+        "deploy_script_executable": script_exec,
+        "deploy_script": DEPLOY_SCRIPT,
+        "git_available": git_ok,
     }

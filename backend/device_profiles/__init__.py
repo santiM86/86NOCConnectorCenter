@@ -933,7 +933,6 @@ PROFILES: list[dict[str, Any]] = [
     # =====================================================================
     # MULTI-VENDOR PRINTER PROFILES — RFC 3805 Printer-MIB compliant
     # =====================================================================
-    # Tutti i profili stampante usano la Printer-MIB standard (RFC 3805) per
     # garantire compatibilita' cross-vendor: hrPrinterStatus per stato,
     # prtMarkerLifeCount per contatori pagine, prtMarkerSuppliesLevel /
     # prtMarkerSuppliesMaxCapacity per livelli consumabili. Gli enterprise OID
