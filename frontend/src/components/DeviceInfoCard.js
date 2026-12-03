@@ -14,6 +14,7 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 import ShutdownDiagnosis from "@/components/ShutdownDiagnosis";
 import { MacHistorySection } from "@/components/MacHistorySection";
 import { NicPortsSection } from "@/components/NicPortsSection";
+import { SecondaryInterfacesSection } from "@/components/SecondaryInterfacesSection";
 import DattoInfoPanel from "@/components/DattoInfoPanel";
 
 const API = process.env.REACT_APP_BACKEND_URL;
@@ -741,6 +742,7 @@ export default function DeviceInfoCard({ deviceIp, clientId = null, onClose = nu
             <Field label="OS Family" value={id.os_family} />
             <div className="pt-2 space-y-2">
               <NicPortsSection deviceIp={deviceIp} clientId={clientId} />
+              <SecondaryInterfacesSection deviceIp={deviceIp} clientId={clientId} onChanged={() => onClose?.()} />
               <MacHistorySection deviceIp={deviceIp} clientId={clientId} />
               <DattoInfoPanel clientId={clientId} ip={deviceIp} defaultOpen testIdSuffix={`card-${deviceIp}`} />
             </div>

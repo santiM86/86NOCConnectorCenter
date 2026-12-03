@@ -177,6 +177,58 @@ async def _check_nic_change(client_id: str, md: dict, mac: str, cur_ip: str, ip_
     logger.info(f"nic_changed {client_id}: {name} {cur_ip} {mac} -> {new_mac}")
 
 
+async def move_primary(client_id: str, md: dict, mac: str, cur_ip: str | None, new_ip: str, now: str, source: str,
+                       evidence: str = "") -> dict:
+    """Sposta l'IP principale (rekey per-IP + storico + alert). Usata dal follow automatico e dalla conferma manuale."""
+    name = md.get("name") or md.get("device_name") or cur_ip or mac.upper()
+    first_bind = not cur_ip
+    manual = source == "manual"
+    hist = {"from": cur_ip, "to": new_ip, "at": now, "source": source}
+    upd: dict = {"$set": {"ip": new_ip, "ip_address": new_ip, "ip_previous": cur_ip, "ip_changed_at": now, "follow_mac": True, "ip_pending": False},
+                 "$unset": {"mac_change_pending": "", "ip_move_pending": ""},
+                 "$push": {"ip_history": {"$each": [hist], "$slice": -20}}}
+    await db.managed_devices.update_one({"id": md["id"]}, upd)
+    await db.managed_devices.update_one({"id": md["id"]}, {"$pull": {"secondary_ips": {"ip": new_ip}}})
+    multi = bool(md.get("secondary_ips"))
+    if manual and cur_ip:
+        from ip_interfaces import register_secondary
+        promoted = next((s for s in md.get("secondary_ips") or [] if s.get("ip") == new_ip), {})
+        was_static = bool(md.get("ip_static")) or md.get("ip_mode") == "static"
+        new_mode = promoted.get("mode")
+        await db.managed_devices.update_one({"id": md["id"]}, {"$set": {"ip_static": new_mode == "static", "ip_mode": new_mode}})
+        await register_secondary(client_id, md, cur_ip, now, mode="static" if was_static else None)
+        multi = True
+    if first_bind:
+        await db.deleted_devices.delete_many({"client_id": client_id, "device_ip": new_ip})
+        alert = {
+            "id": str(uuid.uuid4()), "client_id": client_id, "device_ip": new_ip, "device_name": name, "device_type": "network",
+            "severity": "low", "source_type": SOURCE_TYPE,
+            "title": f"IP rilevato: {name} → {new_ip}",
+            "message": f"Il dispositivo {name} agganciato tramite MAC {mac.upper()} è stato visto sulla rete con IP {new_ip}: "
+                       f"il monitoraggio parte ora automaticamente.",
+            "status": "active", "acknowledged_by": None, "acknowledged_at": None, "resolved_at": None, "created_at": now,
+        }
+    else:
+        await _rekey(client_id, cur_ip, new_ip)
+        vital = (bool(md.get("is_vital")) or source == "mac_rescue") and not manual
+        tip = "" if multi or manual else " Per fissarlo, assegna una prenotazione DHCP."
+        why = "spostamento confermato manualmente" if manual else f"Vecchio IP: {evidence or 'non risponde più'}"
+        alert = {
+            "id": str(uuid.uuid4()), "client_id": client_id, "device_ip": new_ip, "device_name": name, "device_type": md.get("device_type") or "network",
+            "severity": "low" if manual else ("high" if vital else "medium"), "source_type": SOURCE_TYPE,
+            "force_telegram": vital, "instant": vital,
+            "title": f"{'VITALE ' if vital else ''}IP cambiato: {name} {cur_ip} → {new_ip}",
+            "message": f"Il dispositivo {name} (MAC {mac.upper()}) ora è monitorato su {new_ip} invece di {cur_ip} ({why}). "
+                       f"ARGUS ha spostato credenziali/porte/storico sul nuovo IP.{tip}",
+            "status": "active", "acknowledged_by": None, "acknowledged_at": None, "resolved_at": None, "created_at": now,
+        }
+        await db.alerts.update_many({"client_id": client_id, "source_type": "new_interface", "device_id": md["id"], "status": {"$ne": "resolved"}},
+                                    {"$set": {"status": "resolved", "resolved_at": now, "resolution_note": f"IP principale ora {new_ip}"}})
+    await _emit(alert)
+    logger.info(f"mac_follow {client_id}: {name} {mac} {cur_ip} -> {new_ip} ({source})")
+    return {"mac": mac, "old_ip": cur_ip, "new_ip": new_ip, "name": name, "device_id": md["id"]}
+
+
 async def apply_mac_follow(client_id: str, endpoints: list[dict], source: str = "discovery") -> list[dict]:
     """MAC-follow solo per MAC esclusivi; MAC condivisi (VM sulla stessa NIC) mai spostati/uniti/allertati;
     alert 'Scheda di rete cambiata' quando lo stesso IP risponde stabilmente con un MAC diverso."""
@@ -194,7 +246,8 @@ async def apply_mac_follow(client_id: str, endpoints: list[dict], source: str = 
     mds = await db.managed_devices.find(
         {"client_id": client_id, "$or": [{"mac": {"$nin": [None, ""]}}, {"mac_address": {"$nin": [None, ""]}}]},
         {"_id": 0, "id": 1, "ip": 1, "ip_address": 1, "mac": 1, "mac_address": 1, "name": 1, "device_name": 1,
-         "follow_mac": 1, "mac_is_random": 1, "is_vital": 1, "mac_change_pending": 1, "nic_macs": 1},
+         "follow_mac": 1, "mac_is_random": 1, "is_vital": 1, "mac_change_pending": 1, "nic_macs": 1,
+         "device_type": 1, "ip_static": 1, "ip_mode": 1, "ip_move_pending": 1, "secondary_ips": 1},
     ).to_list(5000)
     managed_ips: set[str] = set()
     owners: dict[str, list[dict]] = {}
@@ -227,46 +280,25 @@ async def apply_mac_follow(client_id: str, endpoints: list[dict], source: str = 
             if len(group) > 1:
                 continue
             ips = seen.get(mac)
+            # stesso MAC su IP principale + altri IP nello stesso momento → interfacce aggiuntive
+            if ips and cur_ip and cur_ip in ips and len(ips) > 1:
+                from ip_interfaces import register_secondary
+                for extra in sorted(ips - {cur_ip} - (managed_ips - {cur_ip})):
+                    await register_secondary(client_id, md, extra, now)
+                continue
             if not ips or len(ips) != 1:
                 continue
             new_ip = next(iter(ips))
             if new_ip == cur_ip or new_ip in managed_ips:
                 continue
-            name = md.get("name") or md.get("device_name") or cur_ip or mac.upper()
-            first_bind = not cur_ip
-            hist = {"from": cur_ip, "to": new_ip, "at": now, "source": source}
-            await db.managed_devices.update_one(
-                {"id": md["id"]},
-                {"$set": {"ip": new_ip, "ip_address": new_ip, "ip_previous": cur_ip, "ip_changed_at": now, "follow_mac": True, "ip_pending": False},
-                 "$unset": {"mac_change_pending": ""},
-                 "$push": {"ip_history": {"$each": [hist], "$slice": -20}}},
-            )
+            evidence = ""
+            if cur_ip:
+                from ip_interfaces import decide_move
+                ok_move, evidence = await decide_move(client_id, md, mac, cur_ip, new_ip, now, _emit)
+                if not ok_move:
+                    continue
+            changes.append(await move_primary(client_id, md, mac, cur_ip, new_ip, now, source, evidence))
             managed_ips.add(new_ip)
-            if first_bind:
-                await db.deleted_devices.delete_many({"client_id": client_id, "device_ip": new_ip})
-                alert = {
-                    "id": str(uuid.uuid4()), "client_id": client_id, "device_ip": new_ip, "device_name": name, "device_type": "network",
-                    "severity": "low", "source_type": SOURCE_TYPE,
-                    "title": f"IP rilevato: {name} → {new_ip}",
-                    "message": f"Il dispositivo {name} agganciato tramite MAC {mac.upper()} è stato visto sulla rete con IP {new_ip}: "
-                               f"il monitoraggio parte ora automaticamente.",
-                    "status": "active", "acknowledged_by": None, "acknowledged_at": None, "resolved_at": None, "created_at": now,
-                }
-            else:
-                await _rekey(client_id, cur_ip, new_ip)
-                vital = bool(md.get("is_vital")) or source == "mac_rescue"
-                alert = {
-                    "id": str(uuid.uuid4()), "client_id": client_id, "device_ip": new_ip, "device_name": name, "device_type": "network",
-                    "severity": "high" if vital else "medium", "source_type": SOURCE_TYPE, "force_telegram": vital, "instant": vital,
-                    "title": f"{'VITALE ' if vital else ''}IP cambiato: {name} {cur_ip} → {new_ip}",
-                    "message": f"Il dispositivo {name} (MAC {mac.upper()}) è stato rivisto su {new_ip} invece di {cur_ip} (lease DHCP cambiato). "
-                               f"ARGUS ha aggiornato l'IP monitorato e spostato credenziali/porte/storico: nessuna azione richiesta. "
-                               f"Per fissarlo, assegna una prenotazione DHCP.",
-                    "status": "active", "acknowledged_by": None, "acknowledged_at": None, "resolved_at": None, "created_at": now,
-                }
-            await _emit(alert)
-            changes.append({"mac": mac, "old_ip": cur_ip, "new_ip": new_ip, "name": name, "device_id": md["id"]})
-            logger.info(f"mac_follow {client_id}: {name} {mac} {cur_ip} -> {new_ip} ({source})")
     if shared_seen:
         await _resolve_shared_noise(client_id, now)
     if changes:

@@ -23,6 +23,11 @@ class FakeConn:
 
 async def main():
     ok = 0
+    import ip_interfaces
+
+    async def _fast():
+        return {"move_confirm_checks": 1, "check_interval_min": 0, "alive_window_min": 15}
+    ip_interfaces.get_settings = _fast  # meccanica rescue; la conferma N controlli e' testata in test_ip_interfaces_iter169
     try:
         md = {"id": f"{CID}-srv", "client_id": CID, "ip": "10.5.0.20", "ip_address": "10.5.0.20", "mac": MAC, "name": "SRV-VITALE", "is_vital": True}
         await db.managed_devices.insert_one(dict(md))

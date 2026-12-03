@@ -1351,6 +1351,10 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
                 if await rescue_pending(cid, ip):
                     logger.info("[corr] %s: alert offline rinviato, MAC rescue in corso", ip)
                     continue
+                from ip_interfaces import move_verification_pending
+                if await move_verification_pending(cid, ip):
+                    logger.info("[corr] %s: alert offline rinviato, verifica cambio IP in corso", ip)
+                    continue
             except Exception:  # noqa: BLE001
                 pass
 

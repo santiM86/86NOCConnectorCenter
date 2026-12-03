@@ -467,6 +467,8 @@ from routes.security_log import router as seclog_router
 app.include_router(seclog_router)
 from routes.alert_rules import router as alert_rules_router
 app.include_router(alert_rules_router)
+from routes.ip_interfaces import router as ip_interfaces_router
+app.include_router(ip_interfaces_router)
 from routes.user_search import router as user_search_router
 app.include_router(user_search_router)
 from routes.soc import router as soc_router

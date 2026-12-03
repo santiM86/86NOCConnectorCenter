@@ -126,6 +126,7 @@ const navConfig = [
     label: "Amministrazione",
     items: [
       { path: "/users", icon: Users, label: "Gestione Utenti", roles: ["admin"] },
+      { path: "/ip-repair", icon: Wrench, label: "Riparazione IP", roles: ["admin"] },
       { path: "/passkeys", icon: Fingerprint, label: "Passkey", roles: ["admin", "operator", "viewer"] },
       { path: "/oncall", icon: Clock, label: "Reperibilità", roles: ["admin", "operator"] },
       { path: "/thresholds", icon: Sliders, label: "Soglie Alert", roles: ["admin"] },

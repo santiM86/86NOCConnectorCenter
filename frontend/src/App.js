@@ -61,6 +61,7 @@ const ReportsPage = lazyRetry(() => import("@/pages/ReportsPage"));
 const InventoryPage = lazyRetry(() => import("@/pages/InventoryPage"));
 const IncidentsPage = lazyRetry(() => import("@/pages/IncidentsPage"));
 const ExecutiveDashboardPage = lazyRetry(() => import("@/pages/ExecutiveDashboardPage"));
+const IpRepairPage = lazyRetry(() => import("@/pages/IpRepairPage"));
 const PortMonitorPage = lazyRetry(() => import("@/pages/PortMonitorPage"));
 const SwitchPortsPage = lazyRetry(() => import("@/pages/SwitchPortsPage"));
 const PrintersPage = lazyRetry(() => import("@/pages/PrintersPage"));
@@ -304,6 +305,7 @@ function App() {
               <Route path="inventory" element={<InventoryPage />} />
               <Route path="incidents" element={<IncidentsPage />} />
               <Route path="executive" element={<ExecutiveDashboardPage />} />
+              <Route path="ip-repair" element={<IpRepairPage />} />
               <Route path="port-monitor" element={<PortMonitorPage />} />
               <Route path="switch-ports/:deviceIp" element={<SwitchPortsPage />} />
               <Route path="printers" element={<PrintersPage />} />

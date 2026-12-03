@@ -214,7 +214,7 @@ async def list_scans(
     limit: int = 20,
     _user: Dict[str, Any] = Depends(get_current_user),
 ):
-    q: Dict[str, Any] = {}
+    q: Dict[str, Any] = {"purpose": {"$ne": "ip_probe"}}
     if agent_id:
         q["agent_id"] = agent_id
     if client_id:
@@ -617,6 +617,14 @@ async def bridge_lan_scan_event(kind: str, data: Dict[str, Any]) -> None:
 
     # MAC rescue: run avviati dal watchdog vitali (purpose=mac_rescue) → prova il follow del MAC
     if kind in ("lan_scan_result", "lan_scan_done"):
+        probe = await db.lan_scan_runs.find_one({"scan_id": scan_id, "purpose": "ip_probe"}, {"_id": 0, "client_id": 1, "probe": 1, "results": 1})
+        if probe:
+            try:
+                from ip_interfaces import on_probe_event
+                await on_probe_event(kind, probe, data.get("result") or {} if kind == "lan_scan_result" else data)
+            except Exception as _e_pr:  # noqa: BLE001
+                logger.warning("ip_probe bridge scan=%s: %s", scan_id, _e_pr)
+            return
         run = await db.lan_scan_runs.find_one({"scan_id": scan_id, "purpose": "mac_rescue"}, {"_id": 0, "client_id": 1, "rescue": 1, "results": 1})
         if run:
             try:
