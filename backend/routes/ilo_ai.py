@@ -11,7 +11,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -27,7 +26,7 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/servers", tags=["ilo-ai"])
 
-MODEL = ("openai", "gpt-5.4")
+from llm_client import llm_complete, llm_configured, llm_model_label  # noqa: E402
 AUTO_DEBOUNCE_H = 6
 _auto_running: set = set()
 
@@ -137,23 +136,17 @@ def _parse_json(text: str) -> dict:
 
 
 async def run_analysis(client_id: str, ip: str, trigger: str = "manual", user: Optional[str] = None) -> dict:
-    api_key = os.environ.get("EMERGENT_LLM_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY non configurata")
-    try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-    except ImportError:
-        raise HTTPException(status_code=503, detail="Analisi AI non disponibile: libreria emergentintegrations non installata sul server")
+    if not llm_configured():
+        raise HTTPException(status_code=503, detail="Analisi AI non disponibile: chiave AI non configurata (ANTHROPIC_API_KEY o OPENAI_API_KEY nel .env)")
     ctx = await _context(client_id, ip)
     if not ctx["events"] and not ctx["hardware"].get("model"):
         raise HTTPException(status_code=404, detail="Nessun evento IML/SEL né dati hardware disponibili per questo server")
-    chat = LlmChat(api_key=api_key, session_id=f"ilo-ai-{client_id}-{ip}-{uuid.uuid4().hex[:8]}",
-                   system_message=SYSTEM_PROMPT + __import__("ai_knowledge").kb_instructions()).with_model(*MODEL)
+    system = SYSTEM_PROMPT + __import__("ai_knowledge").kb_instructions()
     prompt = ("Analizza questo server e rispondi con il JSON richiesto.\n\n"
               f"CONTESTO (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}")
     t0 = _now()
     try:
-        raw = await chat.send_message(UserMessage(text=prompt))
+        raw = await llm_complete(system, prompt, session_id=f"ilo-ai-{client_id}-{ip}-{uuid.uuid4().hex[:8]}")
     except Exception as e:  # noqa: BLE001
         logger.error(f"ilo-ai LLM error {ip}: {e}")
         raise HTTPException(status_code=502, detail=f"Errore modello AI: {str(e)[:200]}")
@@ -165,7 +158,7 @@ async def run_analysis(client_id: str, ip: str, trigger: str = "manual", user: O
     doc = {
         "id": str(uuid.uuid4()), "client_id": client_id, "device_ip": ip, "server_name": ctx["server"]["name"],
         "created_at": _now().isoformat(), "duration_s": round((_now() - t0).total_seconds(), 1),
-        "model": f"{MODEL[0]}/{MODEL[1]}", "trigger": trigger, "requested_by": user,
+        "model": llm_model_label(), "trigger": trigger, "requested_by": user,
         "events_count": len(ctx["events"]), "events_hash": _events_hash(ctx["events"]),
         "unrepaired": sum(1 for e in ctx["events"] if not e.get("repaired") and re.search(r"crit|warn|caution|fatal", str(e.get("severity") or ""), re.I)),
         "risk_level": str(result.get("risk_level") or "unknown").lower(), "result": result,
@@ -196,7 +189,7 @@ async def get_ilo_ai_analysis(device_ip: str, client_id: str = None, current_use
 
 async def maybe_auto_analyze(client_id: Optional[str], device_ip: str, new_events: list, prev_events: list) -> None:
     """Trigger automatico: nuovi eventi crit/warn NON riparati rispetto alla cache precedente."""
-    if not client_id or not os.environ.get("EMERGENT_LLM_KEY"):
+    if not client_id or not llm_configured():
         return
     prev_ids = {str(e.get("id")) for e in (prev_events or [])}
     fresh = [e for e in new_events if str(e.get("id")) not in prev_ids and not e.get("repaired")

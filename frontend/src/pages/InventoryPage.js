@@ -4,7 +4,7 @@ import { API } from "@/App";
 import {
   MagnifyingGlass, FunnelSimple, ArrowUp, ArrowDown, HardDrives,
   WifiHigh, WifiSlash, Desktop, ShieldCheckered, ArrowsDownUp,
-  Database, Globe, CircleWavyCheck
+  Database, Globe, SealCheck as CircleWavyCheck
 } from "@phosphor-icons/react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";

@@ -87,11 +87,12 @@ def test_webhook_token_check_and_launch(client, monkeypatch):
     assert client.get("/api/webhooks/github-deploy/status?token=wrong").status_code == 403
 
 
-# ── requirements con extra-index ───────────────────────────────────────────────
-def test_requirements_extra_index():
+# ── requirements solo da PyPI pubblico (niente index privati Emergent) ─────────
+def test_requirements_public_only():
     lines = (ROOT / "backend/requirements.txt").read_text().splitlines()
-    assert lines[0].strip() == "--extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/"
-    assert any(line.startswith("emergentintegrations==") for line in lines)
+    assert not any(line.strip().startswith(("--extra-index-url", "--index-url", "-i ")) for line in lines)
+    assert not any(line.startswith("emergentintegrations") for line in lines)
+    assert any(line.startswith("anthropic==") for line in lines)
 
 
 # ── /api/version ───────────────────────────────────────────────────────────────
@@ -175,9 +176,17 @@ def test_deploy_status_boot_and_alert(tmp_path, monkeypatch):
         async def insert_one(self, d):
             self.docs.append(d)
 
+        async def update_one(self, q, u, upsert=False):
+            return await _fake_update(self.docs, q, u, upsert)
+
     class _DB:
         github_deploy_audit = _Audit()
     db = _DB()
+    import telegram_notifier
+
+    async def _tg(*a, **k):
+        return {"success": True}
+    monkeypatch.setattr(telegram_notifier, "send_telegram_text", _tg)
     ds._write_status({"commit": ds.BOOT_COMMIT, "step": "restart", "result": "running"})
     asyncio.run(ds.finalize_on_boot(db))
     assert ds.read_status()["result"] == "success" and not sent
@@ -187,11 +196,69 @@ def test_deploy_status_boot_and_alert(tmp_path, monkeypatch):
     assert len(sent) == 1 and sent[0]["severity"] == "high" and sent[0]["force_telegram"] and "pip" in sent[0]["title"]
 
 
+class _UpdRes:
+    def __init__(self, upserted_id=None):
+        self.upserted_id = upserted_id
+
+
+async def _fake_update(docs, q, u, upsert):
+    """update_one minimale (match per uguaglianza, $set/$setOnInsert, upsert)."""
+    for d in docs:
+        if all(d.get(k) == v for k, v in q.items()):
+            d.update(u.get("$set", {}))
+            return _UpdRes()
+    if upsert:
+        docs.append({**q, **u.get("$setOnInsert", {}), **u.get("$set", {})})
+        return _UpdRes(upserted_id=len(docs))
+    return _UpdRes()
+
+
+# ── Messaggio "deploy riuscito" su Telegram: una sola volta per commit ─────────
+def test_deploy_success_telegram_once_per_commit(tmp_path, monkeypatch):
+    import deploy_status as ds
+    import telegram_notifier
+    msgs = []
+
+    async def _tg(db, text, **k):
+        msgs.append(text)
+        return {"success": True}
+    monkeypatch.setattr(telegram_notifier, "send_telegram_text", _tg)
+    monkeypatch.setattr(ds, "STATUS_FILE", tmp_path / "deploy_status.json")
+    sha = "1234567" + "a" * 33
+    monkeypatch.setattr(ds, "BOOT_COMMIT", sha)
+
+    class _Audit:
+        docs = []
+
+        async def update_one(self, q, u, upsert=False):
+            return await _fake_update(self.docs, q, u, upsert)
+
+    class _DB:
+        github_deploy_audit = _Audit()
+    db = _DB()
+    # deploy arrivato al restart sul commit in esecuzione → successo + 1 messaggio
+    ds._write_status({"commit": sha, "step": "restart", "result": "running"})
+    asyncio.run(ds.finalize_on_boot(db))
+    assert ds.read_status()["result"] == "success"
+    assert len(msgs) == 1 and "Deploy riuscito" in msgs[0] and "1234567" in msgs[0] and sha not in msgs[0]
+    assert re.search(r"\d{2}/\d{2}/\d{4} \d{2}:\d{2}", msgs[0])
+    # riavvii successivi dello stesso commit (anche con stato riportato a restart) → nessun altro messaggio
+    asyncio.run(ds.finalize_on_boot(db))
+    ds._write_status({"commit": sha, "step": "restart", "result": "running"})
+    asyncio.run(ds.finalize_on_boot(db))
+    assert len(msgs) == 1
+    # deploy su un commit diverso da quello in esecuzione → nessun messaggio di successo
+    ds._write_status({"commit": "f" * 40, "step": "restart", "result": "running"})
+    asyncio.run(ds.finalize_on_boot(db))
+    assert len(msgs) == 1 and ds.read_status()["result"] == "running"
+    sent_doc = [d for d in db.github_deploy_audit.docs if d["event"] == "deploy_success_notified"]
+    assert len(sent_doc) == 1 and sent_doc[0]["sent"] is True
+
+
 # ── Import AI robusti ──────────────────────────────────────────────────────────
-def test_ai_import_missing_returns_unavailable(monkeypatch):
-    for m in ("emergentintegrations", "emergentintegrations.llm", "emergentintegrations.llm.chat"):
-        monkeypatch.setitem(sys.modules, m, None)
-    monkeypatch.setenv("EMERGENT_LLM_KEY", "x")
+def test_ai_without_key_returns_unavailable(monkeypatch):
+    for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LLM_PROVIDER", "EMERGENT_LLM_KEY"):
+        monkeypatch.delenv(k, raising=False)
     import incident_engine
 
     class _Coll:
@@ -210,4 +277,4 @@ def test_ai_import_missing_returns_unavailable(monkeypatch):
     with pytest.raises(incident_engine.AiUnavailable):
         asyncio.run(incident_engine.investigate("i1", "test"))
     for f in ("routes/ilo_ai.py", "routes/port_ai.py"):
-        assert "except ImportError" in (ROOT / "backend" / f).read_text()
+        assert "llm_configured()" in (ROOT / "backend" / f).read_text()

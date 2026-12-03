@@ -9992,3 +9992,8 @@ Health null è normale HPE (usa i sottosistemi).
 - Test: tests/test_deploy_pipeline_iter171.py 12/12
 - FIX regressione GitHub main: routes/agent_ws.py _bridge_ping_poll usava global_threshold non definito (NameError → stato device da ping agent mai aggiornato); ora letto da db.settings max_check_attempts (default 5) + max_check_attempts in projection
 - Rimossa cartella duplicata accidentale backend/backend/ (commit f0228c7 "updates", non importata) — da confermare con utente
+
+## iter172 — Messaggio "Deploy riuscito" (in attesa conferma, NON salvato)
+- Base: branch GitHub claude/ambiente-claude-code (PR #554, 8514196), niente emergentintegrations/extra-index
+- deploy_status.notify_success: Telegram via send_telegram_text (canale avvisi globale), dedup atomico per commit in github_deploy_audit (event deploy_success_notified), chiamato da finalize_on_boot
+- Test: test_deploy_success_telegram_once_per_commit (13/13 file)
