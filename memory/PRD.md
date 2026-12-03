@@ -9975,3 +9975,4 @@ Health null è normale HPE (usa i sottosistemi).
 - Pagina /ip-repair (admin): POST /api/admin/ip-repair dry-run/apply, GET /api/admin/ip-repair/auto-moves?days=30
 - Test: tests/test_ip_interfaces_iter169.py 5/5, test_ip_interfaces_api_iter169.py 13/13
 - NOTA: MAC rescue ora non sposta subito, serve conferma N controlli
+- iter170: controllo silenzioso vecchio IP (lan_scan /32 purpose=ip_probe → ip_probes, nascosto da lista scan); watchdog vitali rinvia offline durante verifica (move_verification_pending, finestra N*intervallo+10 min, min 20); test tests/test_silent_probe_iter170.py 4/4

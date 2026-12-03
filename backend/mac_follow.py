@@ -214,7 +214,7 @@ async def move_primary(client_id: str, md: dict, mac: str, cur_ip: str | None, n
         tip = "" if multi or manual else " Per fissarlo, assegna una prenotazione DHCP."
         why = "spostamento confermato manualmente" if manual else f"Vecchio IP: {evidence or 'non risponde più'}"
         alert = {
-            "id": str(uuid.uuid4()), "client_id": client_id, "device_ip": new_ip, "device_name": name, "device_type": "network",
+            "id": str(uuid.uuid4()), "client_id": client_id, "device_ip": new_ip, "device_name": name, "device_type": md.get("device_type") or "network",
             "severity": "low" if manual else ("high" if vital else "medium"), "source_type": SOURCE_TYPE,
             "force_telegram": vital, "instant": vital,
             "title": f"{'VITALE ' if vital else ''}IP cambiato: {name} {cur_ip} → {new_ip}",

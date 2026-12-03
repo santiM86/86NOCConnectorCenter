@@ -1,0 +1,28 @@
+{
+  "summary": "Verified the iter169 fixes. Backend: 16/16 pytest passed (13 regression tests from iter169 + 3 new tests, which confirm that POST /api/admin/ip-repair without dry_run defaults to dry_run=true and leaves the DB unchanged). UI, SecondaryInterfacesSection: layout is not cramped (promote button on one line, 21px; the 'dal … · ultimo …' dates on one line, 15px). Promote shows the confirm dialog, then the success toast, and the section refreshes without stale state ('principale 10.10.2.250', old 10.10.1.250 listed as secondary). UI, IpRepairPage: loading the page sends NO POST /api/admin/ip-repair (only GET auto-moves). The fields are prefilled with CRV Service; the client_id input exists; secondary_mode is a select with DHCP/Statico/Non noto; Apply is disabled before a dry-run; Dry-run sends dry_run:true and shows 'Dry-run: nessuna modifica eseguita'. Editing an input or the select clears the plan and disables Apply again. Dismissing the confirm sends 0 requests. Accepting sends dry_run:false, shows 'Correzione APPLICATA' and the toast, Apply is disabled again, and the DB is correctly updated (ip static, ip_history manual_repair, secondary registered, devices.ip_address rekeyed). The page never applies anything automatically.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "POST /api/devices/{id}/promote-interface", "issue": "The old primary re-added as secondary gets first_seen=now, so the original first-seen date is lost. Its vlan/mode are null (not known, acceptable). The generated mac_follow_ip_update alert has device_type 'network' even though the managed_device is 'server'."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "DeviceInfoCard", "issue": "SecondaryInterfacesSection is rendered without the onChanged prop (DeviceInfoCard.js:646). After promote, the card header and the Identità 'IP' row still show the old IP 10.10.1.250 until the card is reopened. The section itself refreshes correctly.", "selector": "[data-testid=secondary-interfaces-section]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [{"screen": "/ip-repair", "issues": ["repair-dry-run-btn has no disabled: styling (Apply has disabled:opacity-40), so there is no visual feedback while busy"]}]
+  },
+  "test_report_links": ["/app/backend/tests/test_ip_repair_default_dryrun_iter170.py", "/app/backend/tests/test_ip_interfaces_api_iter169.py", "/app/test_reports/pytest/pytest_iter170.xml"],
+  "action_items": [
+    "Optional: pass onChanged from DeviceInfoCard to SecondaryInterfacesSection so the card header/Identity IP update after promote (or reload the card data)",
+    "Optional: keep the original first_seen for the demoted primary in move_primary"
+  ],
+  "critical_code_review_comments": [
+    "IpRepairPage is safe: run() only fires on a button click, Apply needs plan && !plan.applied && !conflict, and window.confirm guards dry_run:false. The backend also defaults dry_run=True and is admin-only.",
+    "The plan is cleared on any field change, so Apply always corresponds to the last dry-run shown."
+  ],
+  "updated_files": ["/app/backend/tests/test_ip_repair_default_dryrun_iter170.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% of requested checks (1 low-priority stale header noted)"},
+  "seed_data_creation": "Seeded TEST_md170_ui + TEST_dev170_ui in client 86BIT_Office (da3d6e40...), and TEST_c170_repair client with TEST_md170_rep/TEST_dv170_rep. All of it was deleted by id, including the alert 0699b5b5 that the promote generated. 86BIT_Office is back to 5 devices.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -p no:xdist and export MONGO_URL/DB_NAME and REACT_APP_BACKEND_URL. UI path: /client/<id> -> tab-devices -> vital-filter-all-btn -> devices-view-table-btn -> device-info-<ip>. Promote creates a mac_follow_ip_update alert in the client: delete it on cleanup. The CRV default dry-run returns 404 in preview (expected; the device exists only in prod)."
+}

@@ -111,7 +111,7 @@ export default function IpRepairPage() {
           {Object.keys(CRV).map((k) => <Field key={k} k={k} form={form} setForm={(f) => { setForm(f); setPlan(null); }} />)}
         </div>
         <div className="flex gap-2 mt-4">
-          <button disabled={busy} onClick={() => run(true)} className="px-3 py-1.5 rounded bg-sky-600 text-white text-xs hover:bg-sky-500 transition-colors" data-testid="repair-dry-run-btn">Dry-run</button>
+          <button disabled={busy} onClick={() => run(true)} className="px-3 py-1.5 rounded bg-sky-600 text-white text-xs hover:bg-sky-500 transition-colors disabled:opacity-40" data-testid="repair-dry-run-btn">Dry-run</button>
           <button disabled={busy || !plan || plan.applied || plan.conflict_other_device} onClick={() => run(false)} className="px-3 py-1.5 rounded bg-amber-600 text-white text-xs hover:bg-amber-500 transition-colors disabled:opacity-40" data-testid="repair-apply-btn">Applica correzione</button>
         </div>
         {plan && <PlanView plan={plan} />}
