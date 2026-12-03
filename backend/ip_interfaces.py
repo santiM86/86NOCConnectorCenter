@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from database import db
 
 INFRA_TYPES = {"switch", "firewall", "ilo", "nas", "router", "zyxel-usg", "gateway"}
+NAS_OUIS = {"00:11:32", "90:09:d0", "24:5e:be", "00:08:9b"}  # Synology, QNAP
 NEW_IFACE_TYPE = "new_interface"
 DEFAULTS = {"move_confirm_checks": 3, "check_interval_min": 5, "alive_window_min": 15}
 
@@ -81,6 +82,9 @@ async def is_protected(md: dict, client_id: str, cur_ip: str, new_ip: str) -> tu
         return True, "IP principale statico"
     if str(md.get("device_type") or "").lower() in INFRA_TYPES:
         return True, f"apparato {md.get('device_type')}: l'IP configurato resta il principale"
+    mac = str(md.get("mac") or md.get("mac_address") or "").lower().replace("-", ":")
+    if mac[:8] in NAS_OUIS:
+        return True, "apparato NAS: l'IP configurato resta il principale"
     if await _mgmt_subnet(client_id, cur_ip) and not await _mgmt_subnet(client_id, new_ip):
         return True, "IP principale nella subnet di management"
     return False, ""

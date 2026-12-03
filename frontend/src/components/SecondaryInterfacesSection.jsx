@@ -11,46 +11,52 @@ const fmt = (iso) => {
 };
 
 const IfaceRow = ({ s, i, onPromote, busy }) => (
-  <li className="flex items-center gap-2 text-[11px] py-1 border-b border-white/5 last:border-0" data-testid={`iface-row-${i}`}>
-    <span className="font-mono text-white w-28 shrink-0" data-testid={`iface-ip-${i}`}>{s.ip}</span>
-    <span className="text-[10px] text-[var(--text-muted)]" data-testid={`iface-meta-${i}`}>
-      {s.vlan ? `VLAN ${s.vlan}` : s.subnet || ""}{s.mode ? ` · ${s.mode.toUpperCase()}` : ""}
-    </span>
-    <span className="ml-auto text-[10px] text-[var(--text-muted)] text-right" data-testid={`iface-seen-${i}`}>
-      dal {fmt(s.first_seen)}<span className="block">ultimo {fmt(s.last_seen)}</span>
-    </span>
-    <button
-      type="button"
-      disabled={busy}
-      onClick={() => onPromote(s.ip)}
-      className="text-[10px] px-2 py-0.5 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 transition-colors disabled:opacity-40"
-      data-testid={`iface-promote-btn-${i}`}
-    >
-      Rendi principale
-    </button>
+  <li className="py-1.5 border-b border-white/5 last:border-0 text-[11px]" data-testid={`iface-row-${i}`}>
+    <div className="flex items-center gap-2">
+      <span className="font-mono text-white" data-testid={`iface-ip-${i}`}>{s.ip}</span>
+      <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap" data-testid={`iface-meta-${i}`}>
+        {s.vlan ? `VLAN ${s.vlan}` : s.subnet || ""}{s.mode ? ` · ${s.mode.toUpperCase()}` : ""}
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onPromote(s.ip)}
+        className="ml-auto whitespace-nowrap text-[10px] px-2 py-0.5 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 transition-colors disabled:opacity-40"
+        data-testid={`iface-promote-btn-${i}`}
+      >
+        Rendi principale
+      </button>
+    </div>
+    <div className="text-[10px] text-[var(--text-muted)] mt-0.5" data-testid={`iface-seen-${i}`}>
+      dal {fmt(s.first_seen)} · ultimo {fmt(s.last_seen)}
+    </div>
   </li>
 );
 
 export const SecondaryInterfacesSection = ({ deviceIp, clientId, onChanged }) => {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [ip, setIp] = useState(deviceIp);
+  useEffect(() => setIp(deviceIp), [deviceIp]);
 
   const load = useCallback(() => {
-    if (!deviceIp) return;
-    axios.get(`${API}/devices/by-ip/${encodeURIComponent(deviceIp)}/interfaces`, { params: clientId ? { client_id: clientId } : {} })
+    if (!ip) return;
+    axios.get(`${API}/devices/by-ip/${encodeURIComponent(ip)}/interfaces`, { params: clientId ? { client_id: clientId } : {} })
       .then(({ data: d }) => setData(d)).catch(() => setData(null));
-  }, [deviceIp, clientId]);
+  }, [ip, clientId]);
   useEffect(load, [load]);
 
-  const promote = async (ip) => {
-    if (!window.confirm(`Spostare l'IP monitorato principale da ${data.primary_ip} a ${ip}? Credenziali, porte e storico verranno spostati.`)) return;
+  const promote = async (newIp) => {
+    if (!window.confirm(`Spostare l'IP monitorato principale da ${data.primary_ip} a ${newIp}? Credenziali, porte e storico verranno spostati.`)) return;
     setBusy(true);
     try {
-      await axios.post(`${API}/devices/${data.device_id}/promote-interface`, { ip });
-      toast.success(`IP principale ora ${ip}`);
-      onChanged?.(ip);
+      await axios.post(`${API}/devices/${data.device_id}/promote-interface`, { ip: newIp });
+      toast.success(`IP principale ora ${newIp}`);
+      setIp(newIp);
+      onChanged?.(newIp);
     } catch (e) {
-      toast.error(e.response?.data?.detail || "Spostamento non riuscito");
+      const d = e.response?.data?.detail;
+      toast.error(typeof d === "string" ? d : "Spostamento non riuscito");
     } finally {
       setBusy(false);
     }

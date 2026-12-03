@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -52,6 +53,8 @@ class PromoteIn(BaseModel):
 @router.post("/devices/{device_id}/promote-interface")
 async def promote_interface(device_id: str, body: PromoteIn, current_user: dict = Depends(get_current_user)):
     """Conferma manuale: l'interfaccia aggiuntiva diventa l'IP principale (il vecchio resta come interfaccia aggiuntiva)."""
+    if current_user.get("role") not in ("admin", "operator"):
+        raise HTTPException(403, "Riservato ad amministratori e operatori")
     md = await db.managed_devices.find_one({"id": device_id}, {"_id": 0})
     if not md:
         raise HTTPException(404, "Dispositivo non trovato")
@@ -102,7 +105,7 @@ async def ip_repair(body: RepairIn, current_user: dict = Depends(get_current_use
     if body.client_id:
         q["client_id"] = body.client_id
     elif body.client_name:
-        ids = [c["id"] async for c in db.clients.find({"name": {"$regex": body.client_name, "$options": "i"}}, {"_id": 0, "id": 1})]
+        ids = [c["id"] async for c in db.clients.find({"name": {"$regex": re.escape(body.client_name), "$options": "i"}}, {"_id": 0, "id": 1})]
         q["client_id"] = {"$in": ids}
     mds = await db.managed_devices.find(q, {"_id": 0}).to_list(10)
     if not mds:
@@ -140,11 +143,11 @@ async def ip_repair(body: RepairIn, current_user: dict = Depends(get_current_use
                 await db[coll].delete_many({"client_id": cid, field: cur})
             else:
                 await db[coll].update_many({"client_id": cid, field: cur}, {"$set": {field: body.primary_ip}})
+    hist_push = {"$push": {"ip_history": {"$each": [{"from": cur, "to": body.primary_ip, "at": now, "source": "manual_repair",
+                                                     "by": current_user.get("email")}], "$slice": -20}}} if cur != body.primary_ip else {}
     await db.managed_devices.update_one({"id": md["id"]}, {
         "$set": {"ip": body.primary_ip, "ip_address": body.primary_ip, "ip_static": True, "ip_mode": "static", "ip_changed_at": now},
-        "$unset": {"ip_move_pending": ""},
-        "$push": {"ip_history": {"$each": [{"from": cur, "to": body.primary_ip, "at": now, "source": "manual_repair",
-                                            "by": current_user.get("email")}], "$slice": -20}}})
+        "$unset": {"ip_move_pending": ""}, **hist_push})
     await db.managed_devices.update_one({"id": md["id"]}, {"$pull": {"secondary_ips": {"ip": body.primary_ip}}})
     if body.secondary_ip:
         await register_secondary(cid, md, body.secondary_ip, now, vlan=body.secondary_vlan, mode=body.secondary_mode)

@@ -9967,3 +9967,11 @@ Health null è normale HPE (usa i sottosistemi).
 - Scheda dispositivo: sezione "Porte di rete dell apparato" (NicPortsSection, GET /api/devices/by-ip/{ip}/nic-ports) con porta che risponde ora (nic_active_mac/nic_seen) e switch/porta
 - iLO Redfish: soglie temperatura per sensore dall iLO (UpperThresholdCritical/Fatal) per sensori interni, salvo override manuale del device
 - Scheda dispositivo: MAC primario = porta di rete attiva (mac_source nic-active) o MAC registrato (registered) se nessun altra fonte
+
+## Multi-interfaccia / IP principale protetto (iter169)
+- ip_interfaces.py: decide_move (vecchio IP vivo → secondary_ips; protetto statico/infra/NAS OUI/subnet mgmt → secondary + alert INFO new_interface; altrimenti N=3 controlli >=5 min), settings in ip_follow_settings (GET/PUT /api/settings/ip-follow)
+- mac_follow.move_primary condiviso da follow automatico e conferma manuale (POST /api/devices/{id}/promote-interface)
+- DeviceInfoCard: sezione Interfacce aggiuntive (SecondaryInterfacesSection)
+- Pagina /ip-repair (admin): POST /api/admin/ip-repair dry-run/apply, GET /api/admin/ip-repair/auto-moves?days=30
+- Test: tests/test_ip_interfaces_iter169.py 5/5, test_ip_interfaces_api_iter169.py 13/13
+- NOTA: MAC rescue ora non sposta subito, serve conferma N controlli

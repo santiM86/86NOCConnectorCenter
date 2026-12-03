@@ -1,0 +1,40 @@
+{
+  "summary": "Iter169 multi-interface / false 'IP cambiato' fix. Backend unit scripts: test_ip_interfaces_iter169 5/5, test_mac_follow_iter154 13/13, test_mac_rescue_iter159 3/3 PASS. New pytest API suite test_ip_interfaces_api_iter169.py 13/13 PASS (interfaces listing, promote 400/404/409/success swap + no 'prenotazione DHCP' tip, ip-repair 403 non-admin/404 MAC/dry-run no-change/apply with rekey+static+secondary+false-alert resolve, auto-moves w/ suspect_flags + manual excluded + 403, ip-follow settings GET/PUT/422 ranges/403 non-admin/restored to 3/5/15). Frontend: sidebar 'Riparazione IP' -> /ip-repair OK, CRV prefilled, dry-run shows toast 'Nessun dispositivo con questo MAC' (expected in preview), auto-moves-empty shown, dry-run on seeded device renders repair-plan. DeviceInfoCard shows secondary-interfaces-section 'Interfacce aggiuntive (1)' with iface-row-0 / iface-promote-btn-0, VLAN 1 · DHCP, 'principale ... · statico'. Promote via UI succeeds (toast) BUT section does not refresh (stale). All seeded data removed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/devices/{id}/promote-interface", "issue": "move_primary does not update ip_static/ip_mode: promoting a DHCP secondary on a static device leaves ip_static=True on the new (DHCP) primary; old primary becomes secondary without vlan/mode. Consider setting ip_mode from the promoted interface's mode."},
+      {"endpoint": "POST /api/devices/{id}/promote-interface", "issue": "Any authenticated user (no role/tenant scope check) can promote; GET /devices/by-ip/{ip}/interfaces without client_id returns first device from any tenant."},
+      {"endpoint": "POST /api/admin/ip-repair", "issue": "client_name used as unescaped regex ($regex body.client_name) - 'CRV' matches any client containing 'crv'; use re.escape/anchored match. Apply when current_primary_ip == primary_ip still pushes a no-op ip_history entry (from==to)."},
+      {"endpoint": "GET /api/admin/ip-repair/auto-moves", "issue": "N+1 queries (discovered_endpoints + _mgmt_subnet per history entry) - fine now, may be slow on large tenants."},
+      {"endpoint": "ip_interfaces.INFRA_TYPES", "issue": "'nas' is in INFRA_TYPES but no device in DB uses device_type 'nas' (types seen: endpoint, firewall, generic, ilo, server, switch, workstation, zyxel-usg) - NAS protection only works if type is set."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SecondaryInterfacesSection", "issue": "After successful 'Rendi principale' the section is not reloaded (load() not called, DeviceInfoCard passes no onChanged): still shows old primary and the promoted IP as secondary with an active button; clicking again gives 400. Call load() after success and pass onChanged from DeviceInfoCard to refresh card IP.", "selector": "[data-testid='iface-promote-btn-0']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "DeviceInfoCard Identità column", "issues": ["Interfacce aggiuntive row is cramped in the narrow column: 'dal/ultimo' dates wrap into 4 lines and button wraps to 2 lines"]},
+      {"screen": "IpRepairPage", "issues": ["No client_id input (only client_name regex)", "secondary_mode is free text; backend Literal['dhcp','static'] -> 'DHCP' gives 422 whose detail is an array, toast.error(detail) would show non-string; use a select"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_ip_interfaces_api_iter169.py", "/app/backend/tests/seed_ui_iter169.py", "/app/backend/tests/test_ip_interfaces_iter169.py", "/app/test_reports/pytest/pytest_iter169.xml"],
+  "action_items": [
+    "SecondaryInterfacesSection: reload data after promote success and pass onChanged from DeviceInfoCard",
+    "move_primary manual: set ip_static/ip_mode according to promoted interface mode; preserve vlan/mode for old primary",
+    "ip-repair: re.escape client_name; skip ip_history push when cur == primary_ip",
+    "IpRepairPage: make secondary_mode a select, stringify 422 detail in toast"
+  ],
+  "critical_code_review_comments": [
+    "decide_move pending counter is never reset when the new IP is not seen in a cycle (only when old IP alive) - 'consecutive' semantics loose",
+    "promote-interface lacks tenant/role authorization"
+  ],
+  "updated_files": ["/app/backend/tests/test_ip_interfaces_api_iter169.py", "/app/backend/tests/seed_ui_iter169.py"],
+  "success_rate": {"backend": "100% (34/34 incl. unit scripts)", "frontend": "90% (promote works but UI stale)"},
+  "seed_data_creation": "Pytest seeds unique client TEST_iter169_<run> + TEST_ devices + TEST_ technician user, removed by id/client_id on teardown. UI seed TEST_ui169_dev/TEST_ui169_md (IP 10.169.77.13) in client da3d6e40 removed via 'python3 tests/seed_ui_iter169.py clean'. ip_follow_settings restored to 3/5/15. Verified 0 leftovers.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -p no:xdist (module-scoped ordered tests). Non-admin token minted via deps.JWT_SECRET for TEST_ user. Client page /client/<id> -> tab-devices -> vital-filter-all-btn -> devices-view-table-btn -> device-info-<ip>. Login: password then TOTP on /2fa. CRV device only in prod: preview dry-run 404 is expected."
+}

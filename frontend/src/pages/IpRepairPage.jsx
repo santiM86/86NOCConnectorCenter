@@ -4,17 +4,30 @@ import { toast } from "sonner";
 import { Wrench, ArrowRight } from "@phosphor-icons/react";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-const CRV = { client_name: "CRV", mac: "D0:BF:9C:D5:AF:C0", primary_ip: "10.10.10.13", secondary_ip: "192.168.24.109", secondary_vlan: "1", secondary_mode: "dhcp" };
+const CRV = { client_name: "CRV Service", client_id: "", mac: "D0:BF:9C:D5:AF:C0", primary_ip: "10.10.10.13", secondary_ip: "192.168.24.109", secondary_vlan: "1", secondary_mode: "dhcp" };
 
 const Field = ({ k, form, setForm }) => (
   <label className="flex flex-col text-[10px] uppercase tracking-wider text-[var(--text-muted)] gap-1">
     {k.replace(/_/g, " ")}
-    <input
-      value={form[k] || ""}
-      onChange={(e) => setForm({ ...form, [k]: e.target.value })}
-      className="bg-black/30 border border-[var(--bg-border)] rounded px-2 py-1 text-xs text-white font-mono normal-case"
-      data-testid={`repair-input-${k}`}
-    />
+    {k === "secondary_mode" ? (
+      <select
+        value={form[k] || ""}
+        onChange={(e) => setForm({ ...form, [k]: e.target.value })}
+        className="bg-black/30 border border-[var(--bg-border)] rounded px-2 py-1 text-xs text-white normal-case"
+        data-testid="repair-input-secondary_mode"
+      >
+        <option value="dhcp">DHCP</option>
+        <option value="static">Statico</option>
+        <option value="">Non noto</option>
+      </select>
+    ) : (
+      <input
+        value={form[k] || ""}
+        onChange={(e) => setForm({ ...form, [k]: e.target.value })}
+        className="bg-black/30 border border-[var(--bg-border)] rounded px-2 py-1 text-xs text-white font-mono normal-case"
+        data-testid={`repair-input-${k}`}
+      />
+    )}
   </label>
 );
 
@@ -74,11 +87,13 @@ export default function IpRepairPage() {
     if (!dry && !window.confirm("Applicare la correzione mostrata nel dry-run?")) return;
     setBusy(true);
     try {
-      const { data } = await axios.post(`${API}/admin/ip-repair`, { ...form, dry_run: dry });
+      const payload = Object.fromEntries(Object.entries({ ...form, dry_run: dry }).filter(([, v]) => v !== ""));
+      const { data } = await axios.post(`${API}/admin/ip-repair`, payload);
       setPlan(data);
       if (!dry) toast.success("Correzione applicata");
     } catch (e) {
-      toast.error(e.response?.data?.detail || "Errore");
+      const d = e.response?.data?.detail;
+      toast.error(typeof d === "string" ? d : "Dati non validi");
     } finally {
       setBusy(false);
     }

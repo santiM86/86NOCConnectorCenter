@@ -192,7 +192,11 @@ async def move_primary(client_id: str, md: dict, mac: str, cur_ip: str | None, n
     multi = bool(md.get("secondary_ips"))
     if manual and cur_ip:
         from ip_interfaces import register_secondary
-        await register_secondary(client_id, md, cur_ip, now)
+        promoted = next((s for s in md.get("secondary_ips") or [] if s.get("ip") == new_ip), {})
+        was_static = bool(md.get("ip_static")) or md.get("ip_mode") == "static"
+        new_mode = promoted.get("mode")
+        await db.managed_devices.update_one({"id": md["id"]}, {"$set": {"ip_static": new_mode == "static", "ip_mode": new_mode}})
+        await register_secondary(client_id, md, cur_ip, now, mode="static" if was_static else None)
         multi = True
     if first_bind:
         await db.deleted_devices.delete_many({"client_id": client_id, "device_ip": new_ip})
