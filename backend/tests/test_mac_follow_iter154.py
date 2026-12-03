@@ -14,6 +14,11 @@ MAC = "b0:be:76:12:34:56"
 
 async def main():
     ok = 0
+    import ip_interfaces
+
+    async def _fast():
+        return {"move_confirm_checks": 1, "check_interval_min": 0, "alive_window_min": 15}
+    ip_interfaces.get_settings = _fast  # spostamento immediato per i test legacy
     # fingerprint
     assert fingerprint("1.3.6.1.4.1.11863.1.1.1", "JetStream 24-Port Gigabit L2 Managed Switch")["key"] == "tplink_omada_switch"
     assert fingerprint("1.3.6.1.4.1.11863.1.1.1", "TL-SG3428 3.0")["key"] == "tplink_omada_switch"
