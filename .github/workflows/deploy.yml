@@ -1,0 +1,89 @@
+name: Deploy produzione (argus.86bit.it)
+
+# Esito REALE: il job resta rosso se il deploy sul server fallisce (pip, build, restart,
+# healthcheck) o se il backend in esecuzione non e' sul commit pushato.
+# Secret richiesto: ARGUS_DEPLOY_SECRET (= GITHUB_WEBHOOK_SECRET nel backend/.env del server).
+# Variabile opzionale: ARGUS_URL (default https://argus.86bit.it).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: argus-prod-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ARGUS_URL: ${{ vars.ARGUS_URL || 'https://argus.86bit.it' }}
+      SECRET: ${{ secrets.ARGUS_DEPLOY_SECRET }}
+      SHA: ${{ github.sha }}
+      RUN_ID: ${{ github.run_id }}
+      ACTOR: ${{ github.actor }}
+    steps:
+      - name: Deploy e attesa esito
+        shell: python3 {0}
+        run: |
+          import hashlib, hmac, json, os, sys, time, urllib.request, urllib.error
+          url, secret, sha = os.environ["ARGUS_URL"].rstrip("/"), os.environ["SECRET"], os.environ["SHA"]
+          if not secret:
+              sys.exit("::error::Secret ARGUS_DEPLOY_SECRET non configurato nel repository")
+          sign = lambda data: "sha256=" + hmac.new(secret.encode(), data, hashlib.sha256).hexdigest()
+
+          def call(req, timeout=30):
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.status, json.loads(r.read() or b"{}")
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read() or b"{}") if e.headers.get("content-type", "").startswith("application/json") else {}
+              except Exception as e:
+                  return 0, {"error": str(e)}
+
+          # 1) Avvio (ritenta se un altro deploy e' in corso)
+          deploy_id = None
+          for attempt in range(20):
+              body = json.dumps({"sha": sha, "ref": "refs/heads/main", "run_id": os.environ["RUN_ID"],
+                                 "actor": os.environ["ACTOR"], "ts": int(time.time())}).encode()
+              req = urllib.request.Request(f"{url}/api/deploy/github/ci", data=body, method="POST",
+                                           headers={"Content-Type": "application/json", "X-Argus-Signature": sign(body)})
+              code, data = call(req)
+              if code == 202:
+                  deploy_id = data["deploy_id"]; break
+              if code == 409:
+                  print(f"Deploy gia' in corso, ritento tra 30s ({attempt + 1}/20)"); time.sleep(30); continue
+              sys.exit(f"::error::Avvio deploy rifiutato: HTTP {code} {data}")
+          if not deploy_id:
+              sys.exit("::error::Impossibile avviare il deploy (sempre occupato)")
+          print(f"Deploy avviato: {deploy_id}")
+
+          # 2) Polling stato (tollera il backend giu' durante il restart)
+          deadline, last_ok, st = time.time() + 20 * 60, time.time(), {}
+          while time.time() < deadline:
+              time.sleep(10)
+              t = str(int(time.time()))
+              req = urllib.request.Request(f"{url}/api/deploy/github/status/{deploy_id}",
+                                           headers={"X-Argus-Timestamp": t, "X-Argus-Signature": sign(f"{deploy_id}:{t}".encode())})
+              code, st = call(req, timeout=15)
+              if code != 200:
+                  print(f"stato non disponibile (HTTP {code}), backend in riavvio?")
+                  if time.time() - last_ok > 300:
+                      sys.exit("::error::Backend irraggiungibile da oltre 5 minuti dopo il deploy")
+                  continue
+              last_ok = time.time()
+              print(f"stato={st.get('status')} step={st.get('step')}")
+              if st.get("status") == "success":
+                  deployed = st.get("deployed_sha") or sha
+                  if st.get("running_commit") != deployed:
+                      print(st.get("log_tail", ""))
+                      sys.exit(f"::error::Deploy segnato ok ma il backend gira su {str(st.get('running_commit'))[:7]} invece di {deployed[:7]}")
+                  if deployed != sha:
+                      print(f"Nota: deployato {deployed[:7]} (main e' avanzato oltre {sha[:7]})")
+                  print(f"Deploy OK: backend su {deployed[:7]}, healthcheck superato"); sys.exit(0)
+              if st.get("status") == "failed":
+                  print(st.get("log_tail", ""))
+                  sys.exit(f"::error::Deploy FALLITO allo step {st.get('step')} (exit {st.get('exit_code')}): {st.get('error')}")
+          sys.exit(f"::error::Timeout: deploy non concluso in 20 minuti (ultimo stato {st.get('status')}/{st.get('step')})")

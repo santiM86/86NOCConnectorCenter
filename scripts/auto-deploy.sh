@@ -1,129 +1,138 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# auto-deploy.sh — Auto-deploy del Center triggered da GitHub Webhook
+# auto-deploy.sh <deploy_id> — deploy del Center su argus.86bit.it
 # ==============================================================================
+# Lanciato da routes/github_deploy.py tramite l'unit systemd noc-deploy@<id>.service
+# (cgroup separato: sopravvive al restart di noc-backend).
 #
-# Eseguito da: routes/github_deploy.py::_run_deploy() come subprocess.
-# Working dir: $NOC_REPO_DIR (default: /home/arslan/86NOCConnectorCenter).
+# Stato step-by-step in $STATE_DIR/<id>.json, log completo in $STATE_DIR/<id>.log.
+# A fine corsa notifica il backend (POST /api/deploy/github/report): in caso di
+# errore il backend apre un alert HIGH al NOC (Telegram).
 #
-# Workflow:
-#   1. git fetch + reset hard a origin/main (evita conflitti merge in
-#      caso di file locali modificati per debugging)
-#   2. pip install se requirements.txt è cambiato
-#   3. yarn install + build se package.json o src/ è cambiato
-#   4. sudo systemctl restart noc-backend.service
-#   5. sudo systemctl restart noc-frontend.service (opzionale)
-#
-# NB: Lo script stampa ogni step su stdout/stderr — quel testo viene
-# catturato dal backend Python e salvato in collection
-# `github_deploy_audit` per troubleshooting via UI.
+# Ordine: git → dipendenze backend → build frontend → restart → healthcheck.
+# Se pip fallisce ci si ferma PRIMA di toccare frontend e servizi (niente stato misto).
 #
 # Exit codes:
-#   0 = success
-#   1 = git pull failed
-#   2 = backend dependencies install failed
-#   3 = frontend build failed
-#   4 = restart fallito
+#   0 ok · 1 git · 2 pip/dipendenze backend · 3 frontend · 4 restart · 5 healthcheck
 # ==============================================================================
+set -uo pipefail
 
-set -e
-set -o pipefail
-
+DEPLOY_ID="${1:-$(python3 -c 'import uuid;print(uuid.uuid4().hex)')}"
 REPO_DIR="${NOC_REPO_DIR:-/home/arslan/86NOCConnectorCenter}"
 BRANCH="${NOC_DEPLOY_BRANCH:-main}"
+STATE_DIR="${NOC_DEPLOY_STATE_DIR:-$REPO_DIR/.deploy}"
+PIP="${NOC_BACKEND_PIP:-$REPO_DIR/backend/venv/bin/pip}"
+PY="$(dirname "$PIP")/python"
+HEALTH_URL="${NOC_HEALTH_URL:-http://127.0.0.1:8001/api/health}"
+REPORT_URL="${NOC_REPORT_URL:-http://127.0.0.1:8001/api/deploy/github/report}"
+STATUS="$STATE_DIR/$DEPLOY_ID.json"
+LOG="$STATE_DIR/$DEPLOY_ID.log"
 
+mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+exec > >(tee -a "$LOG") 2>&1
 ts() { date -u +'%Y-%m-%dT%H:%M:%SZ'; }
+[ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1
 
-echo "[$(ts)] === auto-deploy START repo=$REPO_DIR branch=$BRANCH ==="
-cd "$REPO_DIR"
+# set_status chiave=valore ... (aggiorna il JSON di stato in modo atomico)
+set_status() {
+    python3 - "$STATUS" "$@" <<'PYEOF'
+import json, os, sys, datetime
+path, pairs = sys.argv[1], sys.argv[2:]
+try:
+    st = json.load(open(path))
+except Exception:
+    st = {"deploy_id": os.path.basename(path)[:-5]}
+for p in pairs:
+    k, v = p.split("=", 1)
+    st[k] = None if v == "null" else (int(v) if v.lstrip("-").isdigit() and k == "exit_code" else (v == "true") if v in ("true", "false") else v)
+st["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+tmp = path + ".tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(st, f)
+os.replace(tmp, path)
+PYEOF
+}
 
-# -----------------------------------------------------------------------------
-# 1) Git update — reset hard per evitare conflitti su file modificati
-#    localmente in produzione (es. .env, lock files). Solo refs tracciati
-#    vengono toccati; file untracked restano.
-# -----------------------------------------------------------------------------
+report() {
+    local token
+    token=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('report_token',''))" "$STATUS" 2>/dev/null)
+    curl -fsS -m 15 -X POST "$REPORT_URL" -H 'Content-Type: application/json' \
+        -d "{\"deploy_id\":\"$DEPLOY_ID\",\"token\":\"$token\"}" >/dev/null 2>&1 \
+        || echo "[$(ts)] [WARN] report al backend non riuscito: verra' inviato al prossimo avvio del backend"
+}
+
+fail() {  # fail <exit_code> <step> <messaggio>
+    echo "[$(ts)] [ERR] step=$2 exit=$1: $3"
+    set_status status=failed exit_code="$1" step="$2" error="$3" finished_at="$(ts)"
+    report
+    exit "$1"
+}
+
+echo "[$(ts)] === auto-deploy START id=$DEPLOY_ID repo=$REPO_DIR branch=$BRANCH ==="
+set_status status=running step=git
+cd "$REPO_DIR" || fail 1 git "repo non trovato: $REPO_DIR"
+
+# 1) Git ----------------------------------------------------------------------
 echo "[$(ts)] [1/5] git fetch + reset --hard origin/$BRANCH"
-PREV_SHA=$(git rev-parse HEAD 2>/dev/null || echo "none")
-git fetch --prune origin "$BRANCH" || { echo "[ERR] git fetch failed"; exit 1; }
-git reset --hard "origin/$BRANCH" || { echo "[ERR] git reset failed"; exit 1; }
+GIT_TERMINAL_PROMPT=0 git fetch --prune origin "$BRANCH" || fail 1 git "git fetch fallito"
+git reset --hard "origin/$BRANCH" || fail 1 git "git reset fallito"
 NEW_SHA=$(git rev-parse HEAD)
-echo "[$(ts)]   prev=$PREV_SHA → new=$NEW_SHA"
+LAST_OK=$(cat "$STATE_DIR/last_success_sha" 2>/dev/null || echo "")
+set_status deployed_sha="$NEW_SHA"
+echo "[$(ts)]   ultimo deploy riuscito=${LAST_OK:-nessuno} → ora=$NEW_SHA"
 
-if [ "$PREV_SHA" = "$NEW_SHA" ]; then
-    echo "[$(ts)]   nessun nuovo commit, skip rebuild + restart"
-    echo "[$(ts)] === auto-deploy DONE (no-op) ==="
-    exit 0
-fi
-
-# Diff sommario
-echo "[$(ts)]   changed files:"
-git diff --name-only "$PREV_SHA" "$NEW_SHA" | head -30
-
-# -----------------------------------------------------------------------------
-# 2) Backend deps — pip install se requirements.txt è cambiato
-# -----------------------------------------------------------------------------
-if git diff --name-only "$PREV_SHA" "$NEW_SHA" | grep -q "^backend/requirements.txt$"; then
-    echo "[$(ts)] [2/5] requirements.txt cambiato → pip install"
-    cd backend
-    # Usa il pip del venv del backend (path tipico systemd)
-    PIP="${NOC_BACKEND_PIP:-/home/arslan/86NOCConnectorCenter/backend/venv/bin/pip}"
-    if [ ! -x "$PIP" ]; then
-        PIP=$(command -v pip3 || command -v pip)
+# 2) Dipendenze backend: confronto con l'hash dell'ultimo install RIUSCITO ------
+set_status step=pip
+REQ_HASH=$(sha256sum backend/requirements.txt | cut -d' ' -f1)
+if [ "$REQ_HASH" != "$(cat "$STATE_DIR/requirements.sha256" 2>/dev/null)" ]; then
+    echo "[$(ts)] [2/5] requirements.txt diverso dall'ultimo install riuscito → pip install"
+    [ -x "$PIP" ] || fail 2 pip "pip del venv non trovato: $PIP"
+    if ! "$PIP" install -r backend/requirements.txt 2>&1 | tail -n 40; then
+        fail 2 pip "pip install fallito (vedi log): il backend resta sul codice precedente, frontend e servizi NON toccati"
     fi
-    "$PIP" install -r requirements.txt --quiet || {
-        echo "[ERR] pip install failed"; cd ..; exit 2;
-    }
-    cd ..
+    "$PY" -c "import fastapi, motor" || fail 2 pip "import di verifica fallito dopo pip install"
+    echo "$REQ_HASH" > "$STATE_DIR/requirements.sha256"
 else
-    echo "[$(ts)] [2/5] requirements.txt invariato, skip pip"
+    echo "[$(ts)] [2/5] requirements invariati, skip pip"
 fi
 
-# -----------------------------------------------------------------------------
-# 3) Frontend rebuild — yarn build se src/ o package.json sono cambiati
-# -----------------------------------------------------------------------------
-if git diff --name-only "$PREV_SHA" "$NEW_SHA" | grep -qE "^frontend/(src/|package\.json|yarn\.lock)"; then
+# 3) Frontend: build in cartella temporanea, poi swap atomico ------------------
+set_status step=frontend
+if [ -z "$LAST_OK" ] || [ ! -d frontend/build ] || git diff --name-only "$LAST_OK" "$NEW_SHA" 2>/dev/null | grep -qE "^frontend/"; then
     echo "[$(ts)] [3/5] frontend cambiato → yarn install + build"
-    cd frontend
-    yarn install --silent --frozen-lockfile || {
-        echo "[ERR] yarn install failed"; cd ..; exit 3;
-    }
-    # CI=false: ignora i warning come errori (CRA fa diventare errori i warning in build)
-    CI=false yarn build || { echo "[ERR] yarn build failed"; cd ..; exit 3; }
-    cd ..
+    (cd frontend && yarn install --frozen-lockfile --silent) || fail 3 frontend "yarn install fallito"
+    rm -rf frontend/build.new
+    (cd frontend && CI=false BUILD_PATH=build.new yarn build) || fail 3 frontend "yarn build fallito: resta la build precedente"
+    rm -rf frontend/build.prev
+    [ -d frontend/build ] && mv frontend/build frontend/build.prev
+    mv frontend/build.new frontend/build || fail 3 frontend "swap della build fallito"
 else
     echo "[$(ts)] [3/5] frontend invariato, skip build"
 fi
 
-# -----------------------------------------------------------------------------
-# 4) Restart noc-backend — sempre, anche se solo cambia agent_ws.py
-# -----------------------------------------------------------------------------
+# 4) Restart backend ------------------------------------------------------------
+set_status status=restarting step=restart
 echo "[$(ts)] [4/5] systemctl restart noc-backend"
-sudo /bin/systemctl restart noc-backend.service || {
-    echo "[ERR] restart noc-backend failed"; exit 4;
-}
-# Healthcheck post-restart (max 30s di attesa)
-for i in $(seq 1 30); do
+sudo -n /bin/systemctl restart noc-backend.service || fail 4 restart "restart noc-backend fallito (sudoers?)"
+
+# 5) Healthcheck ------------------------------------------------------------------
+set_status step=healthcheck
+HEALTHY=0
+for i in $(seq 1 60); do
     sleep 1
-    if curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:8001/api/health 2>/dev/null; then
-        echo "[$(ts)]   noc-backend healthy after ${i}s"
-        break
-    fi
-    if [ "$i" -eq 30 ]; then
-        echo "[ERR] noc-backend NOT healthy after 30s"
-        # Non fail: lasciamo che systemd ripari, ma logghiamo l'anomalia
+    if curl -fsS -o /dev/null --max-time 2 "$HEALTH_URL" 2>/dev/null; then
+        echo "[$(ts)]   noc-backend healthy dopo ${i}s"; HEALTHY=1; break
     fi
 done
+[ "$HEALTHY" = 1 ] || fail 5 healthcheck "noc-backend non risponde dopo 60s dal restart"
 
-# -----------------------------------------------------------------------------
-# 5) Restart noc-frontend (opzionale, solo se è un'unit systemd)
-# -----------------------------------------------------------------------------
 if systemctl list-unit-files 2>/dev/null | grep -q '^noc-frontend\.service'; then
-    echo "[$(ts)] [5/5] systemctl restart noc-frontend"
-    sudo /bin/systemctl restart noc-frontend.service || {
-        echo "[WARN] restart noc-frontend failed (non-fatal)";
-    }
-else
-    echo "[$(ts)] [5/5] noc-frontend.service non presente, skip"
+    sudo -n /bin/systemctl restart noc-frontend.service || echo "[$(ts)] [WARN] restart noc-frontend fallito (non bloccante)"
 fi
 
+echo "$NEW_SHA" > "$STATE_DIR/last_success_sha"
+set_status status=success exit_code=0 step=done healthy=true finished_at="$(ts)"
+report
 echo "[$(ts)] === auto-deploy DONE (commit $NEW_SHA) ==="
+exit 0

@@ -124,6 +124,10 @@ def _parse_json(raw: str) -> dict:
     return json.loads(m.group(0) if m else raw)
 
 
+class AiUnavailable(RuntimeError):
+    """Libreria AI assente sul server: la funzione risponde 'non disponibile'."""
+
+
 async def investigate(incident_id: str, user: str) -> dict:
     inc = await db.incidents.find_one({"id": incident_id}, {"_id": 0})
     if not inc:
@@ -136,7 +140,10 @@ async def investigate(incident_id: str, user: str) -> dict:
                                                        "device_ip": 1, "device_name": 1, "ueba_user": 1, "status": 1}).to_list(200)
     ctx = {"incident": {k: inc.get(k) for k in ("title", "description", "client_name", "device_ip", "device_name", "priority", "created_at")},
            "alerts": sorted(alerts, key=lambda a: a.get("created_at") or "")}
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+    except ImportError:
+        raise AiUnavailable("Investigazione AI non disponibile: libreria emergentintegrations non installata sul server")
     chat = LlmChat(api_key=api_key, session_id=f"incident-{incident_id}-{uuid.uuid4().hex[:6]}", system_message=AI_PROMPT).with_model(*MODEL)
     raw = await chat.send_message(UserMessage(text=f"Indaga questo incidente.\n\nDATI (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}"))
     raw = raw if isinstance(raw, str) else str(raw)

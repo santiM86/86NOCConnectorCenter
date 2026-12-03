@@ -1,0 +1,17 @@
+# Unit di deploy ARGUS: esegue scripts/auto-deploy.sh in un cgroup separato,
+# cosi' il restart di noc-backend non interrompe lo script.
+# Installazione: sudo cp deploy/systemd/noc-deploy@.service /etc/systemd/system/ && sudo systemctl daemon-reload
+[Unit]
+Description=ARGUS auto-deploy %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=arslan
+Group=arslan
+WorkingDirectory=/home/arslan/86NOCConnectorCenter
+Environment=HOME=/home/arslan
+Environment=PATH=/home/arslan/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart=/bin/bash /home/arslan/86NOCConnectorCenter/scripts/auto-deploy.sh %i
+TimeoutStartSec=1200

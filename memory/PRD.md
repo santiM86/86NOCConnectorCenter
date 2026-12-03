@@ -7676,6 +7676,8 @@ Il codice del Connector (Master + Scanner) **non ha bug**. Tutte le protezioni s
 
 # 🚨 REGOLA PERMANENTE — NON RIMUOVERE MAI
 
+> AGGIORNAMENTO iter171 (richiesta esplicita utente): il path POST /api/webhooks/github-deploy resta (servito SOLO da routes/github_deploy.py, HMAC). L'handler legacy in server.py, GET /api/webhooks/github-deploy-logs pubblico e il secret di default vanno ELIMINATI e mai reintrodotti. Deploy = routes/github_deploy.py + scripts/auto-deploy.sh + unit deploy/systemd/noc-deploy@.service + .github/workflows/deploy.yml (HMAC + polling stato).
+
 **Richiesta esplicita utente (2026-02-13)**:
 > "Per favore di NON RIMUOVERE questo webhook '/api/webhooks/github-deploy' e 'deploy.sh' dal codice MAI"
 
@@ -9976,3 +9978,11 @@ Health null è normale HPE (usa i sottosistemi).
 - Test: tests/test_ip_interfaces_iter169.py 5/5, test_ip_interfaces_api_iter169.py 13/13
 - NOTA: MAC rescue ora non sposta subito, serve conferma N controlli
 - iter170: controllo silenzioso vecchio IP (lan_scan /32 purpose=ip_probe → ip_probes, nascosto da lista scan); watchdog vitali rinvia offline durante verifica (move_verification_pending, finestra N*intervallo+10 min, min 20); test tests/test_silent_probe_iter170.py 4/4
+
+## iter171 — Pipeline deploy produzione con esito reale (in attesa conferma utente, NON pubblicato)
+- requirements.txt riga 1: --extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/ (ATTENZIONE: dopo ogni `pip freeze > requirements.txt` va ri-aggiunta; test_deploy_pipeline_iter171 lo verifica)
+- import emergentintegrations protetti (ilo_ai/port_ai → 503, incident_engine → AiUnavailable → 503)
+- routes/github_deploy.py riscritto: /api/deploy/github/ci (HMAC+ts), /status/{id} (HMAC), /report (token monouso), webhook nativo mantenuto, audit/health solo admin, 503 senza secret, alert HIGH deploy_failed, finalize_pending_on_boot
+- scripts/auto-deploy.sh: stato .deploy/<id>.json, pip su hash vs ultimo install riuscito, stop prima di build/restart se pip KO, build in build.new + swap, healthcheck fatale (exit 5), last_success_sha
+- deploy/systemd/noc-deploy@.service, .github/workflows/deploy.yml (polling, verifica running_commit)
+- Test: tests/test_deploy_pipeline_iter171.py 15/15

@@ -476,6 +476,11 @@ for _noisy in ("httpx", "httpcore", "httpcore.http11", "httpcore.connection",
 @app.on_event("startup")
 async def startup_event():
     """Start background services and ensure DB indexes on application startup."""
+    try:
+        from routes.github_deploy import finalize_pending_on_boot
+        await finalize_pending_on_boot()
+    except Exception as _e_dep:  # noqa: BLE001
+        logger.warning(f"deploy finalize on boot: {_e_dep}")
     # Create MongoDB indexes for performance
     try:
         await db.alerts.create_index([("client_id", 1), ("created_at", -1)])
