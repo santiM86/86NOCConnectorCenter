@@ -640,6 +640,8 @@ async def startup_event():
         await _silent_errors.ensure_indexes(db)
         import backup_aggregation as _bk_agg
         await _bk_agg.ensure_indexes(db)
+        from routes.hornetsecurity_vmbackup import ensure_vm_indexes as _vm_idx
+        await _vm_idx()
 
         await db.network_changes.create_index([("client_id", 1), ("timestamp", -1)])
 

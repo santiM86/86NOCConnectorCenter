@@ -59,8 +59,7 @@ async def current_vm_jobs(db, customers) -> list:
         async for w in db.vmbackup_jobs.find(
                 {"source": "hornetsecurity-vm", "customer_name": cn,
                  "captured_at": {"$gte": _cutoff(last.get("captured_at"))}},
-                {"_id": 0, "customer_name": 1, "host_name": 1, "vm_name": 1, "alert_reason": 1, "onsite_status": 1,
-                 "captured_at": 1}):
+                {"_id": 0}):
             k = (w.get("host_name") or "", w.get("vm_name") or "")
             if str(w.get("captured_at") or "") >= str((latest.get(k) or {}).get("captured_at") or ""):
                 latest[k] = w
@@ -92,8 +91,10 @@ async def build_backup_by_client(db) -> dict[str, dict]:
         cid = b.get("client_id")
         if not cid:
             continue
+        st = b.get("status")
+        if not st:
+            continue  # P1.27: documento vecchio senza esito (solo summary) -> non e' un KO
         agg = result.setdefault(cid, _empty())
-        st = b.get("status", "unknown")
         agg["total"] += 1
         if st in ("ok", "success", "completed"):
             agg["ok"] += 1
