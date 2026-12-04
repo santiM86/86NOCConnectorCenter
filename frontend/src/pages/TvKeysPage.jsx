@@ -3,6 +3,7 @@ import axios from "axios";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { Television, Copy, Prohibit, ArrowLeft } from "@phosphor-icons/react";
+import { QRCodeSVG } from "qrcode.react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -58,6 +59,10 @@ export default function TvKeysPage() {
       {created && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-2" data-testid="tv-key-created">
           <div className="text-xs text-amber-200 font-semibold">Indirizzo per "{created.name}": copialo ora, non verrà più mostrato.</div>
+          <div className="bg-white p-3 rounded inline-block" data-testid="tv-key-qr">
+            <QRCodeSVG value={tvUrl(created.key)} size={200} />
+          </div>
+          <div className="text-[11px] text-amber-200/80">Inquadra il QR con la TV o con il telefono collegato alla TV per aprire l'indirizzo.</div>
           <div className="flex items-center gap-2">
             <code className="text-[11px] break-all text-[var(--text-primary)]" data-testid="tv-key-created-url">{tvUrl(created.key)}</code>
             <Button size="sm" variant="outline" className="h-7 gap-1" onClick={() => copy(tvUrl(created.key))} data-testid="tv-key-copy-btn"><Copy size={12} /> Copia</Button>

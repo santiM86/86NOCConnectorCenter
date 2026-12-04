@@ -943,13 +943,8 @@ async def _emit_recovery_notice(db, cfg, rec: Dict[str, Any]) -> None:
 async def _best_poll_record(records: list) -> Optional[dict]:
     """Sceglie il record device_poll_status migliore: reachable vince, poi
     il piu' recente (last_ping_at/last_poll)."""
-    if not records:
-        return None
-    def key(pd):
-        reach = 1 if pd.get("reachable") else 0
-        ts = pd.get("last_ping_at") or pd.get("last_poll") or ""
-        return (reach, str(ts))
-    return sorted(records, key=key, reverse=True)[0]
+    from liveness_resolver import best_poll_record
+    return best_poll_record(records)
 
 
 def _vital_direct_down(md: Dict[str, Any], pd: Optional[Dict[str, Any]], now: datetime) -> bool:

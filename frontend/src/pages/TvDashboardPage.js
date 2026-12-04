@@ -154,6 +154,7 @@ export default function TvDashboardPage() {
   const tvKey = useMemo(readTvKey, []);
   const [authError, setAuthError] = useState(false);
   const [data, setData] = useState(null);
+  const lastFreshRef = useRef({ ts: null, at: 0 });
   const [clock, setClock] = useState(new Date());
   const { soundOn, init, check, popups, dismiss, testAlarm } = useAlarmSystem();
 
@@ -165,7 +166,12 @@ export default function TvDashboardPage() {
   }, []);
   useEffect(() => { if (data) check(data); }, [data, check]);
   const load = () => axios.get(`${API}/tv/dashboard`, { headers: tvKey ? { "X-TV-Key": tvKey } : {} })
-    .then(r => { setAuthError(false); setData(r.data); })
+    .then(r => {
+      setAuthError(false);
+      // P1.22: "aggiornato" solo se il backend ha prodotto dati NUOVI (non la cache di un calcolo fallito)
+      if (r.data?.timestamp !== lastFreshRef.current.ts) lastFreshRef.current = { ts: r.data?.timestamp, at: Date.now() };
+      setData(r.data);
+    })
     .catch(e => { if (e.response?.status === 401) setAuthError(true); });
 
   const clients = useMemo(() => {
@@ -205,10 +211,28 @@ export default function TvDashboardPage() {
       <p style={{ fontSize: "clamp(14px, 1.4vw, 28px)" }}>Chiave mancante o revocata: apri l'indirizzo con la chiave generata in Impostazioni → Schermi TV.</p>
     </div>
   );
+  const staleSec = lastFreshRef.current.at ? Math.floor((clock.getTime() - lastFreshRef.current.at) / 1000) : 0;
+  const staleBanner = data && staleSec > 30 ? (
+    <div data-testid="tv-stale-banner" style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(127,29,29,0.92)",
+      display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#fff", textAlign: "center" }}>
+      <div style={{ fontSize: "clamp(32px, 6vw, 120px)", fontWeight: 900 }}>DATI NON AGGIORNATI</div>
+      <div style={{ fontSize: "clamp(20px, 3vw, 60px)", fontWeight: 700 }}>
+        da {staleSec < 120 ? `${staleSec} s` : `${Math.floor(staleSec / 60)} min`} — ultimo aggiornamento {new Date(lastFreshRef.current.at).toLocaleTimeString("it-IT")}
+      </div>
+      <div style={{ fontSize: "clamp(14px, 1.5vw, 30px)", opacity: 0.85 }}>Il server ARGUS non risponde: lo stato mostrato potrebbe non essere reale.</div>
+    </div>
+  ) : null;
+  const lastUpdate = lastFreshRef.current.at ? (
+    <div data-testid="tv-last-update" style={{ position: "fixed", right: 12, bottom: 8, zIndex: 50, fontSize: "clamp(11px, 0.8vw, 18px)", opacity: 0.7 }}>
+      Aggiornato {new Date(lastFreshRef.current.at).toLocaleTimeString("it-IT")}
+    </div>
+  ) : null;
   if (!data) return <div className="tv-boot" onClick={init}><div className="tv-boot-spin" /><p>CONNESSIONE AD ARGUS…</p></div>;
 
   return (
     <div className="tvx" data-testid="tv-dashboard" onClick={!soundOn ? init : undefined}>
+      {staleBanner}
+      {lastUpdate}
       {/* Critical popups */}
       {popups.length > 0 && (
         <div className="tv-popups" data-testid="tv-critical-popups">

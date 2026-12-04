@@ -46,6 +46,24 @@ WAN_PROBE_FRESHNESS_SECONDS = 180
 SNMP_FRESHNESS_SECONDS = 600   # 10 minuti: SNMP poll < 10 min = device raggiungibile
 
 
+def _poll_rank(pd: Mapping[str, Any]) -> tuple:
+    return (1 if pd.get("reachable") else 0, str(pd.get("last_ping_at") or pd.get("last_poll") or ""))
+
+
+def best_poll_record(records: list) -> Optional[dict]:
+    """Record device_poll_status canonico tra i duplicati (master/scanner): reachable vince,
+    poi il piu' recente (last_ping_at/last_poll). Stessa regola per TV, motore alert e schede."""
+    return max(records, key=_poll_rank) if records else None
+
+
+def dedup_poll_records(records: list) -> list:
+    """Un record per (client_id, ip) scelto con best_poll_record."""
+    groups: dict = {}
+    for d in records or []:
+        groups.setdefault((d.get("client_id"), d.get("device_ip") or d.get("ip")), []).append(d)
+    return [best_poll_record(g) for g in groups.values()]
+
+
 def _snmp_fresh(pd: Optional[Mapping[str, Any]], seconds: int = SNMP_FRESHNESS_SECONDS) -> bool:
     """
     Ritorna True se il device ha risposto con successo a un poll SNMP

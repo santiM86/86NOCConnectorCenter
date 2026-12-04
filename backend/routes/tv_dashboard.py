@@ -263,6 +263,18 @@ _TV_TTL_S = 4
 _tv_cache: dict = {"at": 0.0, "data": None}
 _tv_lock = asyncio.Lock()
 
+# P1.22: niente troncamenti silenziosi; avviso se i volumi superano le soglie attese
+_TV_WARN = {"clients": 300, "connector_status": 500, "managed_agents": 3000, "device_poll_status": 30000,
+            "managed_devices": 30000, "printer_status": 3000, "wan_client_diagnosis": 500,
+            "wan_probe_results": 5000, "backup_status": 5000}
+_TV_FEED_PER_CLIENT = 30  # alert per cliente e severita' nel feed (i conteggi restano esatti)
+
+
+def _warn_big(name: str, rows: list) -> list:
+    if len(rows) > _TV_WARN[name]:
+        logger.warning("tv/dashboard: %s ha %d documenti (soglia %d) — dashboard piu' lenta", name, len(rows), _TV_WARN[name])
+    return rows
+
 
 @router.get("/dashboard")
 async def tv_dashboard_data(_access: dict = Depends(require_tv_access)):
@@ -294,11 +306,11 @@ async def _compute_tv_dashboard():
     five_min_ago = (now - timedelta(minutes=5)).isoformat()
 
     # 1. All clients
-    clients_raw = await db.clients.find({}, {"_id": 0, "api_key": 0}).to_list(100)
+    clients_raw = _warn_big("clients", await db.clients.find({}, {"_id": 0, "api_key": 0}).to_list(None))
     client_name_map = {c["id"]: c["name"] for c in clients_raw}
 
     # 2. All connector statuses (LEGACY connector_status + agent v4 managed_agents)
-    connectors = await db.connector_status.find({}, {"_id": 0}).to_list(100)
+    connectors = _warn_big("connector_status", await db.connector_status.find({}, {"_id": 0}).to_list(None))
     connector_map = {c.get("client_id"): c for c in connectors}
     # v2026-06 FIX: gli agent v4 scrivono l'heartbeat in `managed_agents`, non in
     # `connector_status` (legacy). Senza questo, ogni cliente risultava "NO SONDA".
@@ -308,7 +320,8 @@ async def _compute_tv_dashboard():
     agent_version_by_client = {}
     agents_all = await db.managed_agents.find(
         {}, {"_id": 0, "client_id": 1, "connected": 1, "last_heartbeat_at": 1,
-             "last_seen_at": 1, "agent_version": 1, "version": 1}).to_list(5000)
+             "last_seen_at": 1, "agent_version": 1, "version": 1}).to_list(None)
+    _warn_big("managed_agents", agents_all)
     for a in agents_all:
         acid = a.get("client_id")
         if not acid:
@@ -323,13 +336,13 @@ async def _compute_tv_dashboard():
                 agent_version_by_client[acid] = ver
 
     # 3. All device poll statuses
-    all_devices = await db.device_poll_status.find({}, {"_id": 0}).to_list(2000)
-    # Fonte UNICA di liveness condivisa: dedup canonica (reachable wins, poi recente).
-    from liveness import dedup_poll_records
+    all_devices = _warn_big("device_poll_status", await db.device_poll_status.find({}, {"_id": 0}).to_list(None))
+    # Fonte UNICA: stessa scelta del record di poll del motore alert (liveness_resolver).
+    from liveness_resolver import dedup_poll_records
     all_devices = dedup_poll_records(all_devices)
 
     # 4. Managed devices (for names)
-    managed = await db.managed_devices.find({}, {"_id": 0}).to_list(2000)
+    managed = _warn_big("managed_devices", await db.managed_devices.find({}, {"_id": 0}).to_list(None))
     # Mappa poll per chiave (cid:ip) per risolvere sys_name/hostname nel nome.
     poll_by_key = {}
     for _d in all_devices:
@@ -368,7 +381,7 @@ async def _compute_tv_dashboard():
         _agg = await db.alerts.aggregate([
             {"$match": {"status": "active"}},
             {"$group": {"_id": {"c": "$client_id", "s": "$severity"}, "n": {"$sum": 1}}},
-        ]).to_list(20000)
+        ]).to_list(None)
         for _row in _agg:
             _cid = _row["_id"].get("c")
             _sev = _row["_id"].get("s") or "low"
@@ -381,10 +394,19 @@ async def _compute_tv_dashboard():
         logger.debug(f"alert count aggregation failed: {_ae}")
 
     # Lista da mostrare: prima tutti i critici, poi high, infine un po' di medium.
-    _crit = await db.alerts.find({"status": "active", "severity": "critical"}, {"_id": 0}).sort("created_at", -1).to_list(300)
-    _high = await db.alerts.find({"status": "active", "severity": "high"}, {"_id": 0}).sort("created_at", -1).to_list(500)
-    _med = await db.alerts.find({"status": "active", "severity": "medium"}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    active_alerts_raw = _crit + _high + _med
+    # P1.22: i piu' recenti PER CLIENTE e severita' (prima: 300/500/200 globali → un cliente
+    # rumoroso faceva sparire gli alert degli altri).
+    _feed_groups = await db.alerts.aggregate([
+        {"$match": {"status": "active", "severity": {"$in": ["critical", "high", "medium"]}}},
+        {"$project": {"_id": 0, "id": 1, "severity": 1, "source_type": 1, "title": 1, "trap_type": 1, "value": 1,
+                      "message": 1, "description": 1, "device_name": 1, "device_ip": 1, "source_ip": 1,
+                      "device_id": 1, "client_id": 1, "created_at": 1}},
+        {"$sort": {"created_at": -1}},
+        {"$group": {"_id": {"c": "$client_id", "s": "$severity"}, "rows": {"$push": "$$ROOT"}}},
+        {"$project": {"rows": {"$slice": ["$rows", _TV_FEED_PER_CLIENT]}}},
+    ], allowDiskUse=True).to_list(None)
+    active_alerts_raw = [a for g in _feed_groups for a in g["rows"]]
+    active_alerts_raw.sort(key=lambda a: str(a.get("created_at") or ""), reverse=True)
     active_alerts_raw.sort(key=lambda a: severity_order.get(a.get("severity", "low"), 4))
 
     # Build device_id -> info map for enrichment
@@ -452,7 +474,7 @@ async def _compute_tv_dashboard():
 
     # 6. Printer status
     low_toner_printers = []
-    all_printers = await db.printer_status.find({}, {"_id": 0}).to_list(500)
+    all_printers = _warn_big("printer_status", await db.printer_status.find({}, {"_id": 0}).to_list(None))
     printers_online = sum(1 for p in all_printers if p.get("reachable"))
     printers_offline = len(all_printers) - printers_online
     for p in all_printers:
@@ -690,9 +712,9 @@ async def _compute_tv_dashboard():
         })
 
     # 11. WAN monitoring data (external probe results)
-    wan_diagnoses = await db.wan_client_diagnosis.find({}, {"_id": 0}).to_list(100)
+    wan_diagnoses = _warn_big("wan_client_diagnosis", await db.wan_client_diagnosis.find({}, {"_id": 0}).to_list(None))
     wan_diag_map = {d["client_id"]: d for d in wan_diagnoses}
-    wan_results = await db.wan_probe_results.find({}, {"_id": 0}).to_list(500)
+    wan_results = _warn_big("wan_probe_results", await db.wan_probe_results.find({}, {"_id": 0}).to_list(None))
     wan_by_client = {}
     for wr in wan_results:
         cid = wr.get("client_id", "")
@@ -717,7 +739,7 @@ async def _compute_tv_dashboard():
     # VM Backup mappato (es. Zitac → giambarinigroup.onmicrosoft.com).
     from backup_aggregation import build_backup_by_client
     backup_by_client = await build_backup_by_client(db)
-    backup_docs = await db.backup_status.find({}, {"_id": 0, "client_id": 1, "updated_at": 1}).to_list(500)
+    backup_docs = _warn_big("backup_status", await db.backup_status.find({}, {"_id": 0, "client_id": 1, "updated_at": 1}).to_list(None))
     backup_updated_map = {b.get("client_id"): b.get("updated_at", "") for b in backup_docs}
     for cs in client_summaries:
         cid = cs["id"]
@@ -854,7 +876,7 @@ async def client_hardware_health(client_id: str, _access: dict = Depends(require
             ],
         },
         {"_id": 0}
-    ).to_list(100)
+    ).to_list(None)
     per_device = []
     all_subs = []
     for d in docs:

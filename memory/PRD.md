@@ -10040,3 +10040,7 @@ Health null è normale HPE (usa i sottosistemi).
 ## CODA TV: P0.5 sicurezza TV (chiave per schermo hashata revocabile ?key=, 401, localStorage) ORA; poi P1.22 affidabilita TV (banner dati vecchi >30s, togliere to_list limiti + warning, allineare dedup_poll_records->liveness_resolver = P1.6); P1.23 layout TV (stato rosso/giallo/verde, WAN offline rossa, colore card = riga piu grave, eventi info in fondo senza suono, font clamp/vw e card che riempiono, display_name, nascondi popup Installa Argus su /tv, avviso AUDIO DISATTIVATO). Test agent con 6 e 20 clienti. Poi P2.1.
 
 ## P0.5 implementato (attesa conferma): tv_keys (sha256, prefix, revoked_at, last_used_at/ip), require_tv_access (?key=/X-TV-Key o utente loggato) su /api/tv/dashboard e hardware-health, admin /api/admin/tv-keys (list/create/revoke), TvKeysPage /settings/tv-keys + voce in SettingsPage, TvDashboardPage legge ?key= -> localStorage argus_tv_key, schermata non autorizzato; interceptor 401 non fa logout per /api/tv/. Test tests/test_tv_auth_p05.py 5/5.
+
+## P0.5 CONFERMATO. Salvataggio P0.3+P0.4+P0.5 da Marco. P1.22 in corso (+ QR indirizzo TV in TvKeysPage). Poi P1.23.
+
+## P1.22 implementato: liveness.py rimosso, liveness_resolver.best_poll_record/dedup_poll_records (alert_engine._best_poll_record delega); tv_dashboard senza troncamenti + _warn_big, feed alert per cliente/severita top30 via aggregazione; frontend banner DATI NON AGGIORNATI >30s (timestamp invariato o errore), "Aggiornato hh:mm:ss"; QR in TvKeysPage. Test tests/test_tv_reliability_p122.py 3/3.
