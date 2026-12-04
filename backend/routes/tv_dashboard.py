@@ -48,7 +48,7 @@ class TvKeyCreate(BaseModel):
 
 
 def _admin(current_user: dict) -> None:
-    if current_user.get("role") != "admin":
+    if current_user.get("role") not in ("admin", "superadmin"):
         raise HTTPException(status_code=403, detail="Solo admin")
 
 

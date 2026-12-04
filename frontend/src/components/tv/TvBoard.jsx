@@ -25,7 +25,7 @@ export function issueRows(c) {
   const bk = c.backup || {};
   if (bk.failed) add("warn", "backup", `BACKUP KO · ${bk.failed} su ${bk.total}`, "");
   if (bk.missing) add("warn", "backup", `BACKUP MANCANTI · ${bk.missing}`, "");
-  if (c.connector_online === false) add("warn", "sonda", "SONDA OFFLINE", "");
+  if (c.connector_online === false) add("nodata", "sonda", "SONDA OFFLINE", "");
   alerts.filter(a => a.severity === "high").forEach(a => add("warn", "alert", `${a.title}${a.device_name ? " · " + cleanName(a.device_name, a.device_ip) : ""}`, since(a.time_ago)));
   rows.sort((a, b) => RANK[b.lvl] - RANK[a.lvl]);
   const lvl = rows.length ? rows[0].lvl : "ok";

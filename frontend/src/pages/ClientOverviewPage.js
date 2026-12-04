@@ -43,7 +43,8 @@ import SafeBoundary from "@/components/SafeBoundary";
 import { useSortableTable, SortableTh } from "@/utils/tableSort";
 import { macroOf, macroLabel, MACRO_DEFS, pickDeviceName } from "@/utils/deviceCategory";
 
-const STATUS_COLOR = { online: "#34C759", offline: "#FF3B30", active: "#FFCC00", degraded: "#FF9500", off: "#8E8E93", unknown: "#555" };
+const STATUS_COLOR = { online: "#34C759", offline: "#FF3B30", stale: "#FF9500", active: "#FFCC00", degraded: "#FF9500", off: "#8E8E93", unknown: "#555" };
+const statusText = (s) => (s === "off" ? "spento" : s === "pending_ip" ? "in attesa IP" : s === "stale" ? "senza dati" : s === "pending" ? "in attesa" : s);
 // v2026-02-28 SAFETY: getter difensivo. Se per qualche motivo STATUS_COLOR
 // non e' in scope (commit intermedio rotto / minifier overzelo), getStatusColor
 // ritorna comunque un fallback grigio invece di lanciare ReferenceError.
@@ -463,10 +464,10 @@ export default function ClientOverviewPage() {
               vmFailed ? `VM:${vmFailed}` : null,
             ].filter(Boolean).join(" · ") || "backup falliti";
           } else if (anyWarn || anyStale) {
-            value = anyWarn ? "WARN" : "STALE"; color = "#FF9500";
+            value = anyWarn ? "WARN" : "SENZA DATI"; color = "#FF9500";
             sub = [
               vmWarn ? `${vmWarn} warn` : null,
-              vmStale ? `${vmStale} stale` : null,
+              vmStale ? `${vmStale} senza dati` : null,
             ].filter(Boolean).join(" · ");
           } else {
             value = "OK"; color = "#34C759";
@@ -1317,7 +1318,7 @@ function IloServerCard({ s, healthColor }) {
             label={storageStale ? "Storage (cache)" : "Storage"}
             value={
               drives.length
-                ? `${okDrives}/${drives.length} drive OK${storageStale ? " · stale" : ""}`
+                ? `${okDrives}/${drives.length} drive OK${storageStale ? " · dato non recente" : ""}`
                 : "Nessun controller"
             }
             color={storageStale ? "#A78BFA" : drivesColor}
@@ -1522,7 +1523,7 @@ function SensorTimelineModal({ device_ip, device_name, sensor, pretty, onClose }
                     <Tooltip
                       contentStyle={{ background: "#0d1117", border: "1px solid rgba(139,92,246,0.5)", borderRadius: 6, fontSize: 12 }}
                       labelStyle={{ color: "#fff" }}
-                      formatter={(v, name, props) => [`${v}${unit}${props.payload.stale ? " (stale)" : ""}`, pretty]}
+                      formatter={(v, name, props) => [`${v}${unit}${props.payload.stale ? " (dato non recente)" : ""}`, pretty]}
                     />
                     {isTemp && (
                       <>
@@ -1869,7 +1870,7 @@ function DeviceGroup({ label, icon: Icon, devices, color, onInfoClick, renderAct
               )}
               {d.vendor && <span className="text-[8px] px-1 rounded bg-[var(--bg-card)] text-[var(--text-muted)] truncate max-w-[120px]" title={d.vendor}>{d.vendor}</span>}
               {d.snmp_community && <span className="text-[8px] px-1 rounded bg-[var(--bg-card)] text-[var(--text-muted)]">{d.snmp_version || "snmp"}: {d.snmp_community}</span>}
-              <span className="ml-auto font-bold text-[8px] uppercase" style={{ color: d.status === "pending_ip" ? "#FFCC00" : sc }}>{d.status === "off" ? "spento" : d.status === "pending_ip" ? "in attesa IP" : d.status}</span>
+              <span className="ml-auto font-bold text-[8px] uppercase" style={{ color: d.status === "pending_ip" ? "#FFCC00" : sc }}>{statusText(d.status)}</span>
               {d.source === "connector" && <span className="text-[7px] px-1 rounded bg-indigo-500/10 text-indigo-400">M</span>}
               {d.source === "connector-master" && <span className="text-[7px] px-1 rounded bg-indigo-500/10 text-indigo-400">M</span>}
               {d.source === "connector-scanner" && <span className="text-[7px] px-1 rounded bg-sky-500/10 text-sky-400">S</span>}
@@ -3237,7 +3238,7 @@ function DevicesTab({ devices, clientId, onRefresh, onOptimisticUpdate }) {
                   <td>
                     <span className="inline-flex items-center gap-1 text-[10px] font-bold" style={{ color: d.status === "pending_ip" ? "#FFCC00" : sc }}>
                       {d.status === "online" || d.status === "active" ? <WifiHigh size={12} /> : <WifiSlash size={12} />}
-                      {d.status === "off" ? "SPENTO" : d.status === "pending_ip" ? "IN ATTESA IP" : d.status?.toUpperCase()}
+                      {statusText(d.status)?.toUpperCase()}
                     </span>
                     {d.status === "off" && (
                       <div className="text-[9px] mt-0.5 text-slate-400" title={`VM spenta a livello hypervisor${d.hyperv_host ? ` (host ${d.hyperv_host})` : ""} — nessun alert di down`}>
@@ -4567,7 +4568,7 @@ function VMBackupPanel({ clientId }) {
                   { k: "success", label: "Success", v: nSuccess, c: "#34C759" },
                   { k: "failed", label: "Failed", v: nFailed, c: "#FF3B30" },
                   { k: "warning", label: "Warning", v: nWarning, c: "#FFB400" },
-                  { k: "stale", label: "Stale >48h", v: nStale, c: "#FF9500" },
+                  { k: "stale", label: "Senza dati >48h", v: nStale, c: "#FF9500" },
                 ].map((s) => (
                   <button key={s.k}
                     onClick={() => { setMode("list"); setView(s.k === "success" ? "all" : s.k === "stale" ? "stale" : "problems"); }}
@@ -4683,7 +4684,7 @@ function VMBackupPanel({ clientId }) {
                 {[
                   { id: "all", label: `Tutte (${total})`, color: "cyan" },
                   { id: "problems", label: `Problemi (${nFailed + nWarning})`, color: "red" },
-                  { id: "stale", label: `Stale (${nStale})`, color: "orange" },
+                  { id: "stale", label: `Senza dati (${nStale})`, color: "orange" },
                 ].map(v => {
                   const active = view === v.id;
                   const cls = v.color === "red"
@@ -5116,7 +5117,7 @@ function VmSevBadge({ reason }) {
   const map = {
     failed: { c: "#FF3B30", bg: "bg-red-500/15", bd: "border-red-500/40", t: "text-red-300", l: "FAILED" },
     warning: { c: "#FFB400", bg: "bg-amber-500/15", bd: "border-amber-500/40", t: "text-amber-300", l: "WARNING" },
-    stale: { c: "#FF9500", bg: "bg-orange-500/15", bd: "border-orange-500/40", t: "text-orange-300", l: "STALE" },
+    stale: { c: "#FF9500", bg: "bg-orange-500/15", bd: "border-orange-500/40", t: "text-orange-300", l: "SENZA DATI" },
     success: { c: "#34C759", bg: "bg-emerald-500/15", bd: "border-emerald-500/40", t: "text-emerald-300", l: "SUCCESS" },
   };
   const m = map[reason] || { bg: "bg-[var(--bg-hover)]", bd: "border-[var(--bg-border)]", t: "text-[var(--text-muted)]", l: (reason || "—").toUpperCase() };

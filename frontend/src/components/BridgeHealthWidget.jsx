@@ -42,7 +42,7 @@ function severityOf(a) {
                   || a.last_ping_poll_received_at || a.last_heartbeat_at;
   const ageSec = lastBridge ? Math.floor((Date.now() - Date.parse(lastBridge)) / 1000) : Infinity;
   const hasSnmpTargets = (a.poller_config?.snmp_targets || 0) > 0;
-  if (ageSec > 600) return { color: "#FF3B30", label: "STALE", icon: Warning };
+  if (ageSec > 600) return { color: "#FF3B30", label: "SENZA DATI", icon: Warning };
   if (!hasSnmpTargets) return { color: "#FFCC00", label: "NO TARGETS", icon: Warning };
   if (ageSec > 180) return { color: "#FFCC00", label: "RALLENTATO", icon: Pulse };
   return { color: "#34C759", label: "LIVE", icon: CheckCircle };

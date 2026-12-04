@@ -12,6 +12,7 @@ import SecurityGuard from "@/components/SecurityGuard";
 
 // Pages
 import LoginPage from "@/pages/LoginPage";
+import NotFoundPage, { ClientsIdRedirect } from "@/pages/NotFoundPage";
 import SharedConsolePage from "@/pages/SharedConsolePage";
 import DashboardPage from "@/pages/DashboardPage";
 import TwoFactorPage from "@/pages/TwoFactorPage";
@@ -278,6 +279,7 @@ function App() {
               <Route path="alerts/:id" element={<AlertDetailPage />} />
               <Route path="clients" element={<ClientsPage />} />
               <Route path="client/:clientId" element={<ClientOverviewPage />} />
+              <Route path="clients/:clientId" element={<ClientsIdRedirect />} />
               <Route path="devices" element={<DevicesPage />} />
               <Route path="diagnosis-catalog" element={<DiagnosisCatalogPage />} />
               <Route path="cmdb-entities" element={<EntityInventoryPage />} />
@@ -340,6 +342,7 @@ function App() {
               <Route path="intelligence" element={<IntelligencePage />} />
               <Route path="channel-health" element={<ChannelHealthPage />} />
               <Route path="device-profiles" element={<DeviceProfilesPage />} />
+              <Route path="*" element={<NotFoundPage />} />
             </Route>
             <Route path="/public/:token" element={<PublicDashboard />} />
             <Route path="/tv" element={<TvDashboardPage />} />

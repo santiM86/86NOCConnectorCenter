@@ -39,11 +39,11 @@ function wanView(status) {
 const SEV_COLOR = { critical: "#FF3B30", high: "#FF9500", medium: "#FFCC00", low: "#8E8E93" };
 const STATUS_COLOR = {
   online: "#34C759", active: "#34C759", offline: "#FF3B30", inactive: "#FF3B30",
-  stale: "#FFCC00", pending: "#FFCC00", unknown: "#636366",
+  stale: "#FF9500", pending: "#FFCC00", unknown: "#636366",
 };
 const STATUS_LABEL = {
   online: "online", active: "online", offline: "OFFLINE", inactive: "OFFLINE",
-  stale: "incerto", pending: "in attesa", unknown: "n/d",
+  stale: "senza dati", pending: "in attesa", unknown: "n/d",
 };
 const statusColor = (s) => STATUS_COLOR[s] || "#34C759";
 const statusLabel = (s) => STATUS_LABEL[s] || "online";

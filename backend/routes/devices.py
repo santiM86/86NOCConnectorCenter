@@ -166,6 +166,7 @@ async def get_devices(client_id: Optional[str] = None, current_user: dict = Depe
     # fresco), lo usiamo come evidenza positiva per lo status del pallino,
     # esattamente come fa il motore di alerting (evidence fusion).
     from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+    from liveness_resolver import datto_fresh
     _dnow = _dt.now(_tz.utc)
     datto_online_by_uid: dict = {}
     datto_online_by_ip: dict = {}
@@ -176,15 +177,7 @@ async def get_devices(client_id: Optional[str] = None, current_user: dict = Depe
             {"_id": 0, "client_id": 1, "uid": 1, "ip": 1, "ip_list": 1,
              "mac": 1, "mac_list": 1, "datto_last_seen": 1},
         ):
-            ls = dd.get("datto_last_seen")
-            fresh = True
-            if ls:
-                try:
-                    lsd = _dt.fromisoformat(str(ls).replace("Z", "+00:00"))
-                    fresh = (_dnow - lsd) < _td(minutes=30)
-                except Exception:
-                    fresh = True
-            if not fresh:
+            if not datto_fresh(dd.get("datto_last_seen"), _dnow):
                 continue
             cid = dd.get("client_id")
             if dd.get("uid"):
@@ -838,34 +831,19 @@ async def get_devices(client_id: Optional[str] = None, current_user: dict = Depe
     #   - blackout confermato (agent giu' + WAN giu' dalla sonda Center) -> "offline" (site_blackout)
     #   - solo agent giu' (WAN ancora su) -> "stale" (agent_offline)
     #   - eccezione: device confermato ONLINE indipendentemente da Datto RMM -> resta online
-    try:
-        from liveness_resolver import (
-            build_clients_without_online_agent, build_blackout_clients,
-        )
-        offline_clients = await build_clients_without_online_agent(db)
-        blackout_clients = await build_blackout_clients(db, offline_clients) if offline_clients else set()
-    except Exception as _lv_err:  # noqa: BLE001
-        import logging as _lg
-        _lg.getLogger(__name__).warning("get_devices: liveness override non disponibile: %s", _lv_err)
-        offline_clients, blackout_clients = set(), set()
-
-    if offline_clients:
-        for d in devices:
-            cid = d.get("client_id")
-            # Estendiamo il gating anche a 'pending'/'unknown' (device scanner-source o
-            # mai polleati): durante un blackout devono degradare come fa compute_status
-            # in overview.py, altrimenti restano grigi in /api/devices -> discrepanza pagine.
-            if not cid or cid not in offline_clients or d.get("status") not in ("online", "pending", "unknown"):
-                continue
-            ipv = d.get("ip_address") or d.get("ip")
-            if ipv and datto_online_by_ip.get((cid, ipv)):
-                continue  # ONLINE confermato dall'agent Datto sul device stesso
-            if cid in blackout_clients:
-                d["status"] = "offline"
-                d["status_reason"] = "site_blackout"
-            else:
-                d["status"] = "stale"
-                d["status_reason"] = "agent_offline"
+    # P1.25: badge = stesso calcolo di Panoramica/TV/Salute Vitali (liveness_resolver.resolve_device_statuses)
+    from liveness_resolver import resolve_device_statuses
+    _ds = await resolve_device_statuses(db, client_id)
+    for d in devices:
+        cid, ipv = d.get("client_id"), d.get("ip_address") or d.get("ip")
+        st = _ds.get(cid, ipv) if ipv else None
+        if not st:
+            continue
+        d["status"] = st
+        if cid in _ds.blackout_clients and st == "offline":
+            d["status_reason"] = "site_blackout"
+        elif cid in _ds.offline_clients and st == "stale":
+            d["status_reason"] = "agent_offline"
 
     result = []
     for d in devices:
