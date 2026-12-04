@@ -30,8 +30,10 @@ Struttura payload:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import re
 from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
@@ -50,6 +52,7 @@ router = APIRouter(prefix="/api", tags=["hornetsecurity-vmbackup"])
 
 GLOBAL_CONFIG_ID = "global"
 DEFAULT_API_URL = "https://portal.86bit.it/api/v1/reports/altaro/getHornetSecurityReport"
+VM_HISTORY_DAYS = 30  # P1.27: storico giornaliero per VM (TTL)
 STALE_BACKUP_HOURS = 48  # backup piu` vecchio di N ore → alert medium anche se "Success"
 
 
@@ -237,11 +240,35 @@ def _iter_vms(report: dict):
                     }
 
 
+def _vm_key(customer: str, host: str, vm_name: str) -> str:
+    return f"{customer}|{host or ''}|{vm_name}"
+
+
+def _vm_alert_id(client_id: str, key: str) -> str:
+    """P1.27: id stabile per (cliente, host, nome VM): il vm_id del report cambia a ogni lettura."""
+    return f"vmbackup-{client_id}-k{hashlib.sha1(key.lower().encode()).hexdigest()[:16]}"
+
+
+def _same_vm_query(key: str, customer: str, host: str, vm_name: str) -> dict:
+    """Alert della stessa VM: nuovo formato (vm_key) o vecchio formato legato al vm_id."""
+    return {"$or": [{"vm_key": key},
+                    {"id": {"$regex": f"^vmbackup-.*-{re.escape(customer)}-"},
+                     "device_name": f"{vm_name} ({host})"}]}
+
+
+async def ensure_vm_indexes() -> None:
+    await db.vmbackup_jobs.create_index([("customer_name", 1), ("host_name", 1), ("vm_name", 1)])
+    await db.vmbackup_history.create_index("expire_at", expireAfterSeconds=0)
+    await db.vmbackup_history.create_index([("customer_name", 1), ("day", -1)])
+    await db.alerts.create_index([("vm_key", 1)], sparse=True)
+
+
 async def _persist_vmbackup_poll(report: dict) -> dict:
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     stale_cutoff = now_dt - timedelta(hours=STALE_BACKUP_HOURS)
     counts = {"vms": 0, "failed": 0, "warning": 0, "success": 0, "stale": 0, "customers": set()}
+    seen_keys: set = set()
     for v in _iter_vms(report):
         counts["vms"] += 1
         counts["customers"].add(v["customer_name"])
@@ -274,9 +301,22 @@ async def _persist_vmbackup_poll(report: dict) -> dict:
         v["captured_at"] = now_iso
         v["source"] = "hornetsecurity-vm"
 
-        await db.vmbackup_jobs.update_one(
-            {"customer_name": v["customer_name"], "host_name": v["host_name"], "vm_id": v["vm_id"]},
-            {"$set": v},
+        # P1.27: UN record per (customer, host, nome VM) + storico giornaliero con scadenza
+        key = _vm_key(v["customer_name"], v["host_name"], v["vm_name"])
+        seen_keys.add(key)
+        # se il vm_id esiste gia' (il report a volte lo riusa) aggiorna quel record: l'indice univoco vm_id resta valido
+        r = await db.vmbackup_jobs.update_one(
+            {"customer_name": v["customer_name"], "host_name": v["host_name"], "vm_id": v["vm_id"]}, {"$set": v})
+        if not r.matched_count:
+            await db.vmbackup_jobs.update_one(
+                {"source": "hornetsecurity-vm", "customer_name": v["customer_name"], "host_name": v["host_name"],
+                 "vm_name": v["vm_name"]},
+                {"$set": v},
+                upsert=True,
+            )
+        await db.vmbackup_history.update_one(
+            {"_id": f"{key}|{now_iso[:10]}"},
+            {"$set": {**v, "vm_key": key, "day": now_iso[:10], "expire_at": now_dt + timedelta(days=VM_HISTORY_DAYS)}},
             upsert=True,
         )
 
@@ -285,11 +325,18 @@ async def _persist_vmbackup_poll(report: dict) -> dict:
             if alert_severity:
                 await _fanout_vm_alert(v, alert_severity, alert_reason, now_iso)
             else:
-                await _resolve_vm_alerts(v["customer_name"], v["vm_id"], now_iso)
+                await _resolve_vm_alerts(v["customer_name"], v["host_name"], v["vm_name"], now_iso)
         except Exception as e:
             logger.warning(f"[vmbackup] fanout/resolve failed for {v['vm_name']}: {e}")
 
     customers_set = counts.pop("customers")
+    # P1.27: VM non piu' nel report (eliminate/disattivate) -> chiudi i loro alert
+    if customers_set:
+        await db.alerts.update_many(
+            {"source_type": "backup", "status": {"$in": ["active", "acknowledged"]},
+             "vm_customer": {"$in": list(customers_set)}, "vm_key": {"$nin": list(seen_keys)}},
+            {"$set": {"status": "resolved", "resolved_at": now_iso, "resolution_reason": "vm_removed",
+                      "resolution_note": "VM non piu' presente nel report backup"}})
     counts["customers"] = len(customers_set)
     return counts
 
@@ -652,10 +699,56 @@ async def list_vm_customers(current_user: dict = Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 # Alert fan-out to main alerts collection
 # ---------------------------------------------------------------------------
+async def _emit_vm_alert(client_id: str, vm: dict, severity: str, reason: str, now_iso: str) -> None:
+    key = _vm_key(vm["customer_name"], vm.get("host_name") or "", vm["vm_name"])
+    alert_id = _vm_alert_id(client_id, key)
+    title_reason = {
+        "failed": "Backup VM fallito",
+        "warning": "Backup VM warning",
+        "stale": "Backup VM non aggiornato",
+    }.get(reason, "Backup VM anomalia")
+    title = f"{title_reason}: {vm['vm_name']}"
+    ctx = [f"host: {vm.get('host_name')}", f"customer: {vm['customer_name']}"]
+    if vm.get("host_type"):
+        ctx.append(f"hypervisor: {vm['host_type']}")
+    if reason == "stale" and vm.get("onsite_time"):
+        ctx.append(f"ultimo: {vm['onsite_time']}")
+    elif reason in ("failed", "warning"):
+        ctx.append(f"onsite: {vm.get('onsite_status_raw') or vm.get('onsite_status')}")
+        ctx.append(f"offsite: {vm.get('offsite_status_raw') or vm.get('offsite_status')}")
+    msg = f"{title_reason} per la VM {vm['vm_name']} (" + ", ".join(ctx) + ")"
+    doc = {
+        "id": alert_id,
+        "client_id": client_id,
+        "device_id": "",
+        "severity": severity,
+        "source_type": "backup",
+        "title": title,
+        "message": msg,
+        "raw_data": json.dumps({
+            "customer_name": vm["customer_name"], "vm_id": vm.get("vm_id"),
+            "vm_name": vm["vm_name"], "host_name": vm.get("host_name"),
+            "host_type": vm.get("host_type"), "reason": reason,
+            "provider": "hornetsecurity-vm",
+        }),
+        "device_name": f"{vm['vm_name']} ({vm.get('host_name')})",
+        "device_type": "backup",
+        "vm_key": key,
+        "vm_customer": vm["customer_name"],
+        "last_seen": now_iso,
+    }
+    from alert_filter import upsert_recheck_alert
+    await upsert_recheck_alert(db, doc, now_iso)
+    # chiudi i doppioni della stessa VM (vecchio formato legato al vm_id)
+    await db.alerts.update_many(
+        {"client_id": client_id, "source_type": "backup", "status": {"$in": ["active", "acknowledged"]},
+         "id": {"$ne": alert_id}, **_same_vm_query(key, vm["customer_name"], vm.get("host_name") or "", vm["vm_name"])},
+        {"$set": {"status": "resolved", "resolved_at": now_iso, "resolution_reason": "superseded",
+                  "resolution_note": f"Sostituito da {alert_id} (stessa VM)"}})
+
+
 async def _fanout_vm_alert(vm: dict, severity: str, reason: str, now_iso: str) -> int:
-    """Crea/aggiorna alert in db.alerts per ogni cliente mappato alla coppia
-    (customer, host) della VM (filtraggio stretto per host quando specificato).
-    """
+    """Crea/aggiorna l'alert per ogni cliente mappato alla coppia (customer, host) della VM."""
     touched = 0
     async for client in db.clients.find(
         {"hornetsecurity_vm_customers": {"$exists": True, "$ne": []}},
@@ -666,106 +759,39 @@ async def _fanout_vm_alert(vm: dict, severity: str, reason: str, now_iso: str) -
             raw = [raw]
         if not any(_matches_vm_filter(it, vm["customer_name"], vm.get("host_name") or "") for it in raw):
             continue
-        alert_id = f"vmbackup-{client['id']}-{vm['customer_name']}-{vm['vm_id']}"[:200]
-        title_reason = {
-            "failed": "Backup VM fallito",
-            "warning": "Backup VM warning",
-            "stale": "Backup VM non aggiornato",
-        }.get(reason, "Backup VM anomalia")
-        title = f"{title_reason}: {vm['vm_name']}"
-        ctx = [f"host: {vm.get('host_name')}", f"customer: {vm['customer_name']}"]
-        if vm.get("host_type"):
-            ctx.append(f"hypervisor: {vm['host_type']}")
-        if reason == "stale" and vm.get("onsite_time"):
-            ctx.append(f"ultimo: {vm['onsite_time']}")
-        elif reason in ("failed", "warning"):
-            ctx.append(f"onsite: {vm.get('onsite_status_raw') or vm.get('onsite_status')}")
-            ctx.append(f"offsite: {vm.get('offsite_status_raw') or vm.get('offsite_status')}")
-        msg = f"{title_reason} per la VM {vm['vm_name']} (" + ", ".join(ctx) + ")"
-
-        doc = {
-            "id": alert_id,
-            "client_id": client["id"],
-            "device_id": "",
-            "severity": severity,
-            "source_type": "backup",
-            "title": title,
-            "message": msg,
-            "raw_data": json.dumps({
-                "customer_name": vm["customer_name"], "vm_id": vm["vm_id"],
-                "vm_name": vm["vm_name"], "host_name": vm.get("host_name"),
-                "host_type": vm.get("host_type"), "reason": reason,
-                "provider": "hornetsecurity-vm",
-            }),
-            "device_name": f"{vm['vm_name']} ({vm.get('host_name')})",
-            "device_type": "backup",
-            "last_seen": now_iso,
-        }
-        from alert_filter import upsert_recheck_alert
-        await upsert_recheck_alert(db, doc, now_iso)
+        await _emit_vm_alert(client["id"], vm, severity, reason, now_iso)
         touched += 1
     return touched
 
 
-async def _resolve_vm_alerts(customer_name: str, vm_id: str, now_iso: str) -> int:
+async def _resolve_vm_alerts(customer_name: str, host_name: str, vm_name: str, now_iso: str) -> int:
+    key = _vm_key(customer_name, host_name or "", vm_name)
     res = await db.alerts.update_many(
         {"source_type": "backup", "status": {"$in": ["active", "acknowledged"]},
-         "id": {"$regex": f"^vmbackup-.*-{customer_name}-{vm_id}$"}},
-        {"$set": {"status": "resolved", "resolved_at": now_iso}},
+         **_same_vm_query(key, customer_name, host_name or "", vm_name)},
+        {"$set": {"status": "resolved", "resolved_at": now_iso, "resolution_reason": "recovered",
+                  "resolution_note": "Rientrato: ultimo backup VM riuscito"}},
     )
     return res.modified_count
 
 
 async def _sync_vm_alerts_for_client(client_id: str, mapping_entries: list[Any]) -> int:
-    """Rilegge VM con alert_severity attivo coperte dal mapping del cliente e
-    riemette gli alert. Supporta filtro host-level.
-    """
+    """Riemette gli alert del cliente partendo SOLO dall'ultimo esito per VM (P1.27, niente storico)."""
+    if isinstance(mapping_entries, str):
+        mapping_entries = [mapping_entries]
     if not mapping_entries:
         return 0
+    from backup_aggregation import current_vm_jobs
+    customers = {(it if isinstance(it, str) else (it or {}).get("customer") or "").strip()
+                 for it in mapping_entries if isinstance(it, (str, dict))} - {""}
     now_iso = datetime.now(timezone.utc).isoformat()
-    or_blocks: list[dict] = []
-    for it in mapping_entries:
-        if isinstance(it, str) and it.strip():
-            or_blocks.append({"customer_name": it.strip(), "alert_severity": {"$ne": None}})
-        elif isinstance(it, dict):
-            cn = (it.get("customer") or "").strip()
-            if not cn:
-                continue
-            hosts = it.get("hosts")
-            block: dict = {"customer_name": cn, "alert_severity": {"$ne": None}}
-            if isinstance(hosts, list) and hosts:
-                block["host_name"] = {"$in": list(hosts)}
-            or_blocks.append(block)
-    if not or_blocks:
-        return 0
-    query = {"$or": or_blocks} if len(or_blocks) > 1 else or_blocks[0]
     synced = 0
-    cursor = db.vmbackup_jobs.find(query, {"_id": 0})
-    async for v in cursor:
-        sev = v.get("alert_severity") or "medium"
-        reason = v.get("alert_reason") or "warning"
-        alert_id = f"vmbackup-{client_id}-{v['customer_name']}-{v['vm_id']}"[:200]
-        title_reason = {
-            "failed": "Backup VM fallito",
-            "warning": "Backup VM warning",
-            "stale": "Backup VM non aggiornato",
-        }.get(reason, "Backup VM anomalia")
-        doc = {
-            "id": alert_id, "client_id": client_id, "device_id": "",
-            "severity": sev, "source_type": "backup",
-            "title": f"{title_reason}: {v['vm_name']}",
-            "message": f"{title_reason} per la VM {v['vm_name']} (host: {v.get('host_name')}, customer: {v['customer_name']})",
-            "raw_data": json.dumps({
-                "customer_name": v["customer_name"], "vm_id": v["vm_id"],
-                "vm_name": v["vm_name"], "host_name": v.get("host_name"),
-                "host_type": v.get("host_type"), "reason": reason,
-                "provider": "hornetsecurity-vm",
-            }),
-            "device_name": f"{v['vm_name']} ({v.get('host_name')})",
-            "device_type": "backup", "last_seen": now_iso,
-        }
-        from alert_filter import upsert_recheck_alert
-        await upsert_recheck_alert(db, doc, now_iso)
+    for v in await current_vm_jobs(db, customers):
+        if not v.get("alert_severity"):
+            continue
+        if not any(_matches_vm_filter(it, v["customer_name"], v.get("host_name") or "") for it in mapping_entries):
+            continue
+        await _emit_vm_alert(client_id, v, v.get("alert_severity") or "medium", v.get("alert_reason") or "warning", now_iso)
         synced += 1
     return synced
 

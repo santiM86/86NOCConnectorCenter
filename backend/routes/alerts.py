@@ -126,8 +126,9 @@ async def get_alerts(
     client_id: Optional[str] = None, device_type: Optional[str] = None,
     vital_only: bool = False, sort_by: str = "created_at",
     resolution_reason: Optional[str] = None,
-    limit: int = 100, current_user: dict = Depends(get_current_user)
+    limit: int = 100, skip: int = 0, current_user: dict = Depends(get_current_user)
 ):
+    skip = max(0, int(skip or 0))
     query = {}
     if status: query["status"] = status
     if severity: query["severity"] = severity
@@ -153,13 +154,14 @@ async def get_alerts(
                 {"case": {"$eq": ["$severity", "high"]}, "then": 1},
                 {"case": {"$eq": ["$severity", "medium"]}, "then": 2},
             ], "default": 3}}}},
-            {"$sort": {"_sev": 1, "created_at": -1}},
+            {"$sort": {"_sev": 1, "created_at": -1, "id": 1}},  # id: ordine stabile per la paginazione
+            {"$skip": skip},
             {"$limit": limit},
             {"$project": {"_id": 0, "_sev": 0}},
         ]
         alerts = await db.alerts.aggregate(pipeline).to_list(limit)
     else:
-        alerts = await db.alerts.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+        alerts = await db.alerts.find(query, {"_id": 0}).sort([("created_at", -1), ("id", 1)]).skip(skip).to_list(limit)
     for a in alerts:
         if a.get("status") == "resolved" and not a.get("resolution_reason"):
             a["resolution_reason"] = derive_resolution_reason(a)
@@ -214,6 +216,22 @@ async def get_alerts(
             logger.warning(f"Skip invalid alert {a.get('id','?')}: {e}")
             continue
     return result
+
+
+@router.get("/alerts/count")
+async def count_alerts(client_id: Optional[str] = None, status: Optional[str] = None,
+                       current_user: dict = Depends(get_current_user)):
+    """P1.15: conteggio vero (nessun tetto) per severita'."""
+    if current_user.get("role") == "client":
+        client_id = current_user.get("client_id")
+    q = {}
+    if client_id:
+        q["client_id"] = client_id
+    if status:
+        q["status"] = status
+    by = {r["_id"] or "low": r["n"] async for r in db.alerts.aggregate(
+        [{"$match": q}, {"$group": {"_id": "$severity", "n": {"$sum": 1}}}])}
+    return {"total": sum(by.values()), "by_severity": by}
 
 
 @router.get("/alerts/{alert_id}", response_model=AlertResponse)

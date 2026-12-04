@@ -62,9 +62,22 @@ class ConnectorWatchdog:
             now = datetime.now(timezone.utc)
             threshold = now - timedelta(seconds=OFFLINE_THRESHOLD_SECONDS)
             connectors = await self.db.connector_status.find({}, {"_id": 0}).to_list(1000)
+            # P1.13: UN solo alert sonda per cliente. Se il cliente ha un Agent v4 lo segue check_all_agents
+            # (il vecchio Connector v3 muto non genera un secondo alert); clienti cancellati: niente alert.
+            known = {c["id"] for c in await self.db.clients.find({}, {"_id": 0, "id": 1}).to_list(None) if c.get("id")}
+            v4 = set(await self.db.managed_agents.distinct(
+                "client_id", {"last_heartbeat_at": {"$ne": None}, "uninstall_status": {"$ne": "completed"}}))
             for c in connectors:
                 client_id = c.get("client_id")
                 if not client_id:
+                    continue
+                if client_id not in known or client_id in v4:
+                    await self.db.alerts.update_many(
+                        {"client_id": client_id, "source_type": "connector_watchdog", "status": {"$in": ["active", "acknowledged"]}},
+                        {"$set": {"status": "resolved", "resolved_at": now.isoformat(),
+                                  "resolution_reason": "client_removed" if client_id not in known else "superseded_by_agent",
+                                  "resolution_note": "Cliente cancellato" if client_id not in known
+                                  else "Il cliente usa l'Agent v4: lo stato sonda e' nell'alert AGENT OFFLINE"}})
                     continue
 
                 # Expire stuck "queued" force-updates if connector stayed offline too long (>10min)
@@ -245,6 +258,12 @@ class ConnectorWatchdog:
             client_names = {c.get("id"): c.get("name") for c in clients}
 
             for cid, alist in by_client.items():
+                if cid not in client_names:  # P1.13: cliente cancellato -> nessun alert sonda
+                    await self.db.alerts.update_many(
+                        {"client_id": cid, "source_type": "agent_watchdog", "status": {"$in": ["active", "acknowledged"]}},
+                        {"$set": {"status": "resolved", "resolved_at": now.isoformat(),
+                                  "resolution_reason": "client_removed", "resolution_note": "Cliente cancellato"}})
+                    continue
                 hbs = [(_parse_dt(a.get("last_heartbeat_at")), a) for a in alist]
                 hbs = [(dt, a) for dt, a in hbs if dt]
                 if not hbs:

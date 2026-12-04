@@ -33,6 +33,8 @@ const REASON_CLS = {
 
 export default function AlertsPage() {
   const [alerts, setAlerts] = useState([]);
+  const [totalCount, setTotalCount] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -63,15 +65,34 @@ export default function AlertsPage() {
 
   useEffect(() => { fetchAlerts(); fetchClients(); }, [filters.status, filters.severity, filters.client_id, filters.device_type, filters.resolution_reason]);
 
+  const alertParams = () => {
+    const params = new URLSearchParams();
+    if (filters.status) params.append("status", filters.status);
+    if (filters.severity) params.append("severity", filters.severity);
+    if (filters.client_id) params.append("client_id", filters.client_id);
+    if (filters.device_type) params.append("device_type", filters.device_type);
+    if (filters.resolution_reason) params.append("resolution_reason", filters.resolution_reason);
+    params.append("limit", "500");
+    return params;
+  };
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const params = alertParams();
+      params.append("skip", String(alerts.length));
+      const { data } = await axios.get(`${API}/alerts?${params.toString()}`);
+      setAlerts(a => { const seen = new Set(a.map(x => x.id)); return [...a, ...(data || []).filter(x => !seen.has(x.id))]; });
+    } catch { toast.error("Errore nel caricamento alert"); } finally { setLoadingMore(false); }
+  };
+
   const fetchAlerts = async () => {
     try {
-      const params = new URLSearchParams();
-      if (filters.status) params.append("status", filters.status);
-      if (filters.severity) params.append("severity", filters.severity);
-      if (filters.client_id) params.append("client_id", filters.client_id);
-      if (filters.device_type) params.append("device_type", filters.device_type);
-      if (filters.resolution_reason) params.append("resolution_reason", filters.resolution_reason);
-      params.append("limit", "500");
+      const cp = new URLSearchParams();
+      if (filters.status) cp.append("status", filters.status);
+      if (filters.client_id) cp.append("client_id", filters.client_id);
+      axios.get(`${API}/alerts/count?${cp.toString()}`).then(r => setTotalCount(
+        filters.severity ? (r.data.by_severity?.[filters.severity] || 0) : r.data.total)).catch(() => setTotalCount(null));
+      const params = alertParams();
       const response = await axios.get(`${API}/alerts?${params.toString()}`);
       setAlerts(response.data);
     } catch { toast.error("Errore nel caricamento alert"); }
@@ -203,7 +224,9 @@ export default function AlertsPage() {
           onChange={v => setFilters(f => ({...f, client_id: v}))} testId="filter-client" />
       </div>
 
-      <p className="text-[var(--text-muted)] text-[10px] mb-2">{filteredAlerts.length} alert</p>
+      <p className="text-[var(--text-muted)] text-[10px] mb-2" data-testid="alerts-count">
+        {totalCount != null && !filters.device_type && !filters.resolution_reason ? `${totalCount} alert · caricati ${alerts.length}` : `${filteredAlerts.length} alert`}
+      </p>
 
       <div className="noc-panel overflow-hidden">
         <ScrollArea className="h-[calc(100vh-280px)]">
@@ -292,6 +315,13 @@ export default function AlertsPage() {
           </table>
           </div>
         </ScrollArea>
+        {alerts.length >= 500 && alerts.length % 500 === 0 && (totalCount == null || totalCount > alerts.length) && (
+          <div className="flex justify-center py-3">
+            <Button size="sm" variant="outline" onClick={loadMore} disabled={loadingMore} data-testid="alerts-load-more">
+              {loadingMore ? "Caricamento…" : "Carica altri 500"}
+            </Button>
+          </div>
+        )}
       </div>
 
       <Dialog open={confirmClearOpen} onOpenChange={setConfirmClearOpen}>

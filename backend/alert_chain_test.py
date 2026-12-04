@@ -72,6 +72,8 @@ async def run_chain_test(db, trigger: str = "manual") -> dict:
         run["steps"].append(step)
 
         step = "telegram"
+        # la prova deve misurare la catena, non l'anti-flood: azzera il contatore del dispositivo di prova
+        await db.telegram_flood.update_many({"key": {"$regex": r"\|argus-prova-allarme$"}}, {"$set": {"ts": []}})
         sent = await notify_alert_telegram(db, alert)
         if sent is not True:
             raise RuntimeError(f"Telegram non inviato (esito: {sent})")
