@@ -16,16 +16,16 @@ export const cleanName = (name, ip) => (!name || /^hardware manufacturer\//i.tes
 export function issueRows(c) {
   const rows = [];
   const add = (lvl, icon, text, when) => rows.push({ lvl, icon, text, when });
-  (c.vital_down || []).forEach(v => add("crit", "down", `${cleanName(v.name, v.ip)} GIÙ`, since(v.down_since)));
-  (c.wan_targets || []).filter(w => w.status === "offline").forEach(w => add("crit", "wan", `SEDE OFFLINE · WAN ${w.label || w.public_ip || ""}`, ""));
+  (c.vital_down || []).forEach(v => add("crit", "down", `GIÙ · ${cleanName(v.name, v.ip)}`, since(v.down_since)));
+  (c.wan_targets || []).filter(w => w.status === "offline").forEach(w => add("crit", "wan", `SEDE OFFLINE · ${w.label || w.public_ip || "WAN"}`, ""));
   const alerts = (c.alerts || []).filter(a => !isInfoAlert(a));
   alerts.filter(a => a.severity === "critical").forEach(a => add("crit", "alert", `${a.title}${a.device_name ? " · " + cleanName(a.device_name, a.device_ip) : ""}`, since(a.time_ago)));
-  (c.vital_nodata || []).forEach(v => add("nodata", "nodata", `${cleanName(v.name, v.ip)} SENZA DATI`, since(v.since)));
-  (c.wan_targets || []).filter(w => w.status === "degraded").forEach(w => add("warn", "wan", `WAN ${w.label || ""} DEGRADATA`, ""));
+  (c.vital_nodata || []).forEach(v => add("nodata", "nodata", `SENZA DATI · ${cleanName(v.name, v.ip)}`, since(v.since)));
+  (c.wan_targets || []).filter(w => w.status === "degraded").forEach(w => add("warn", "wan", `WAN DEGRADATA · ${w.label || ""}`, ""));
   const bk = c.backup || {};
   if (bk.failed) add("warn", "backup", `BACKUP KO · ${bk.failed} su ${bk.total}`, "");
   if (bk.missing) add("warn", "backup", `BACKUP MANCANTI · ${bk.missing}`, "");
-  if (c.connector_online === false) add("warn", "sonda", "SONDA OFFLINE · dati non aggiornati", "");
+  if (c.connector_online === false) add("warn", "sonda", "SONDA OFFLINE", "");
   alerts.filter(a => a.severity === "high").forEach(a => add("warn", "alert", `${a.title}${a.device_name ? " · " + cleanName(a.device_name, a.device_ip) : ""}`, since(a.time_ago)));
   rows.sort((a, b) => RANK[b.lvl] - RANK[a.lvl]);
   const lvl = rows.length ? rows[0].lvl : "ok";
@@ -94,7 +94,7 @@ export function TvProblemCard({ c, maxRows = 4 }) {
 /* Regola P1.23 per molti clienti: colonne/righe in base a quanti clienti hanno problemi */
 const PAGE_SIZE = 24; // 6 colonne x 4 file di card compatte
 export const layoutFor = (n) => (n <= 6 ? { cols: 3, rows: 4, dense: false, s: 1.15 }
-  : n <= 12 ? { cols: 4, rows: 3, dense: false, s: 1 }
+  : n <= 12 ? { cols: 4, rows: 3, dense: false, s: 0.88 }
   : { cols: 6, rows: 1, dense: true, s: 0.85 });
 export const isDense = (n) => layoutFor(n).dense;
 
@@ -141,7 +141,7 @@ export function TvBoard({ problems, page, okClients, total, info }) {
         ) : (
           <div className={`tvb-grid${L.dense ? " compact" : ""}`} data-testid="tv-client-grid"
             style={{ gridTemplateColumns: `repeat(${L.cols}, minmax(0, 1fr))`, "--s": L.s,
-                     gridTemplateRows: L.dense ? `repeat(${Math.ceil(Math.min(page.length, PAGE_SIZE) / L.cols)}, minmax(0, 1fr))` : undefined }}>
+                     gridTemplateRows: L.dense ? `repeat(${Math.ceil((problems.length > PAGE_SIZE ? PAGE_SIZE : page.length) / L.cols)}, minmax(0, 1fr))` : undefined }}>
             {page.map(c => <TvProblemCard key={c.id} c={c} maxRows={L.rows} />)}
           </div>
         )}
