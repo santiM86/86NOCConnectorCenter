@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import axios from "axios";
 import "./TvDashboard.css";
 import "@/components/tv/TvBoard.css";
-import { TvTopBar, TvNumbers, TvBoard, issueRows, isInfoAlert } from "@/components/tv/TvBoard";
+import { TvTopBar, TvNumbers, TvBoard, issueRows, isInfoAlert, isDense } from "@/components/tv/TvBoard";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const REFRESH_INTERVAL = 5000;
@@ -210,7 +210,7 @@ export default function TvDashboardPage() {
         </div>
       )}
 
-      <div className="tvb-wrap" data-testid="tv-board">
+      <div className={`tvb-wrap${isDense(problems.length) ? " dense" : ""}`} data-testid="tv-board">
         <TvTopBar level={barLevel} lastUpdate={lastFreshRef.current.at} clock={clock} soundOn={soundOn} onSound={init} onTest={testAlarm} />
         {!soundOn && (
           <button className="tvb-audio-off" onClick={(e) => { e.stopPropagation(); init(); }} data-testid="tv-audio-off-banner">

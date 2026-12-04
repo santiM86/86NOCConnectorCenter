@@ -1,0 +1,40 @@
+{
+  "summary": "P1.23 TV wallboard /tv tested at 1920x1080 as admin (UI login + TOTP) in 3 scenarios: 6 seeded clients (7 with real 86BIT_Office), 20 seeded clients (21 total), and 0 problems (page.route mock). What works: status word and colour (GUASTO red / TUTTO OK green), the 4 big numbers, sorting by severity (crit cards before warn), info alerts ('VITALE IP cambiato') only in the ticker and never in a card, no 'Hardware Manufacturer' text, the audio-off banner shows and hides on click (sound toggle switches to ON), no pwa-install-banner, no stale banner and no popups. The 0-problem view is correct. Main problem: card layout is broken. In both problem scenarios the cards overflow and the client name is clipped. At 20 clients it is unreadable.",
+  "screenshots": {
+    "6_clients": "/root/.emergent/.screenshots/tv_6_clients.jpeg",
+    "20_clients": "/root/.emergent/.screenshots/tv_20_clients.jpeg",
+    "0_problems": "/root/.emergent/.screenshots/tv_0_problems.jpeg"
+  },
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TvProblemCard (20 clients)", "issue": "21 cards in a 5-column grid inside a 604px area. Every card is 105px tall and all 21 overflow (scrollHeight > clientHeight). The top half of client names is cut off and overlapped by the first row ('86BIT_Offi..', 'Galvan Spa' half visible). Names that wrap ('Studio Legale Verdi', 'Banca Locale', 'Comune di Prova') only show the first word. The 2nd row of each card is hidden, so you see one row per card. Unreadable at 3-4 m.", "selector": "[data-testid=tv-client-card]", "priority": "HIGH"},
+      {"component": "TvProblemCard (6 clients, 86BIT_Office)", "issue": "The card has 8 rows (2 WAN offline, 2 critical alerts, 2 nodata, backup KO, sonda offline). The 4 rows shown are long (2 lines each) and overflow the 292px card: the name is clipped at the top, the 4th row is cut, and '+4 altri' is in the DOM but not visible. Because of this, the 'SENZA DATI 2' and 'CLIENTI CON BACKUP KO 1' numbers match no visible card row (both come only from 86BIT_Office's hidden rows).", "selector": "[data-testid=tv-card-more]", "priority": "HIGH"},
+      {"component": "TvBoard.css root cause", "issue": "'.tvb-card' is a flex column with overflow:hidden and min-height:0. '.tvb-card-name' keeps the default flex-shrink:1 and has overflow:hidden, so when the rows don't fit, the name shrinks first and the rows paint over it. On top of that, grid-auto-rows:1fr with 5 rows forces about 105px per card. Suggested fix: '.tvb-card-name{flex-shrink:0; white-space:nowrap; text-overflow:ellipsis}' plus '.tvb-rows{flex:1; overflow:hidden}'. Keep '+N altri' always visible (e.g. reserve space with flex-shrink:0 / put it in the footer). Reduce rows per card based on the available height (e.g. max 2 rows at more than 12 cards, 1 row at more than 16), or use more columns or smaller --s. Also consider making the audio banner smaller (84px) and the numbers smaller (181px) when there are many cards.", "selector": ".tvb-card-name", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/tv 6 clients", "issues": ["7 cards in a 4-column grid leave the bottom-right cell empty (acceptable)", "Ticker text is small (clamp 13px-1vw, about 19px) and grey #9ca3af, so it is hard to read at 3-4 m", "OK strip chips are about 19px (fine for the compact strip)"]},
+      {"screen": "/tv 0 problems", "issues": ["Zero-value number tiles are dim grey on near-black, so contrast is low (probably intended de-emphasis)", "No issues otherwise: green bar, 'NESSUN PROBLEMA IN CORSO', all 21 clients in tv-ok-list across 3 lines"]}
+    ]
+  },
+  "critical_code_review_comments": [
+    "TvDashboardPage infoTicker uses a.device_name raw and does not pass it through cleanName(). An info alert whose device_name is 'Hardware Manufacturer/...' would show the placeholder in the ticker. Same risk for new_devices d.vendor.",
+    "OK strip (flex auto) grows with the number of OK clients. With 60+ OK clients it takes more lines and squeezes the problems grid further. Consider capping it to 1-2 lines with a '+N' overflow.",
+    "With connector offline, the seeded 'kind 1' clients show SONDA OFFLINE rather than SENZA DATI, so the seed never produces a SENZA DATI card row. That is fine as backend behaviour, but the demo can't show the nodata (orange) card colour.",
+    "seed_tv_demo.py crashed for n>=7 (DuplicateKeyError on unique index wan_probe_results.target_id). Fixed by adding target_id."
+  ],
+  "test_report_links": [],
+  "action_items": [
+    "Fix card overflow in TvBoard.css/TvBoard.jsx so the client name is never clipped (flex-shrink:0 on .tvb-card-name, single-line ellipsis or a 2-line clamp that never shrinks)",
+    "Make '+N altri' always visible, and adapt the number of rows per card to the available height (at 20+ cards only 1-2 rows fit)",
+    "For 13+ cards, scale the layout so each card shows the name plus at least 1-2 rows: reduce --s further, shrink the audio banner and number tiles, or use 6 columns",
+    "Apply cleanName to device_name in the info ticker"
+  ],
+  "updated_files": ["/app/backend/tests/seed_tv_demo.py (added target_id to wan_probe_results insert to avoid unique-index DuplicateKeyError for n>=7)"],
+  "success_rate": {"backend": "n/a (skipped)", "frontend": "about 75% of the requested checks pass; card readability fails at 6 (86BIT_Office card) and at 20 clients"},
+  "seed_data_creation": "seed_tv_demo.py 6 then 20 (tvdemo-* ids). Cleaned with --clean at the end; verified 0 clients, alerts and wan_probe_results left with the tvdemo- prefix.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login via UI: /login, then /2fa with pyotp code (secret in test_credentials). Wait for networkidle plus 3 s before filling login, otherwise the fill gets lost. /tv viewport 1920x1080. Card overflow can be checked with JS: card.scrollHeight > card.clientHeight, and whether [data-testid=tv-card-more] has bottom <= card bottom. For the 0-problem scenario, the page.route mock on **/api/tv/dashboard** works. The real client 86BIT_Office always has 8 problem rows (agent offline, 2 WAN test targets, 2 nodata, backup KO)."
+}

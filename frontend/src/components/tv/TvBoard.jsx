@@ -69,9 +69,9 @@ export function TvNumbers({ g }) {
   );
 }
 
-export function TvProblemCard({ c }) {
+export function TvProblemCard({ c, maxRows = 4 }) {
   const { rows, lvl } = c._p;
-  const shown = rows.slice(0, 4);
+  const shown = rows.slice(0, maxRows);
   return (
     <div className={`tvb-card ${lvl}`} data-testid="tv-client-card">
       <div className="tvb-card-name" data-testid="tv-client-name">{c.name}</div>
@@ -83,14 +83,16 @@ export function TvProblemCard({ c }) {
             {r.when && <span className="tvb-row-when">{r.when}</span>}
           </div>
         ))}
-        {rows.length > 4 && <div className="tvb-more" data-testid="tv-card-more">+{rows.length - 4} altri</div>}
       </div>
+      {rows.length > maxRows && <div className="tvb-more" data-testid="tv-card-more">+{rows.length - maxRows} altri</div>}
     </div>
   );
 }
 
-const scale = (n) => (n <= 2 ? 1.3 : n <= 4 ? 1.15 : n <= 6 ? 1.05 : n <= 12 ? 0.95 : 0.8);
-const cols = (n) => (n <= 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : n <= 12 ? 4 : 5);
+const scale = (n) => (n <= 2 ? 1.4 : n <= 4 ? 1.25 : n <= 8 ? 1.15 : n <= 12 ? 1.0 : 0.8);
+const cols = (n) => (n <= 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : n <= 12 ? 4 : n <= 15 ? 5 : 6);
+const rowsFor = (n) => (n <= 8 ? 4 : n <= 12 ? 3 : 2);
+export const isDense = (n) => n > 12;
 
 export function TvBoard({ problems, okClients, total, info }) {
   return (
@@ -101,7 +103,7 @@ export function TvBoard({ problems, okClients, total, info }) {
         ) : (
           <div className="tvb-grid" data-testid="tv-client-grid"
             style={{ gridTemplateColumns: `repeat(${cols(problems.length)}, 1fr)`, "--s": scale(problems.length) }}>
-            {problems.map(c => <TvProblemCard key={c.id} c={c} />)}
+            {problems.map(c => <TvProblemCard key={c.id} c={c} maxRows={rowsFor(problems.length)} />)}
           </div>
         )}
       </section>
