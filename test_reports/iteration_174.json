@@ -1,0 +1,17 @@
+{
+  "summary": "P1.22 TV reliability FRONTEND test: all 4 requested flows PASS. (1) /settings/tv-keys create 'QA TV 122' -> tv-key-created box shows tv-key-qr containing <svg> (QRCodeSVG 200px, white bg, scannable) + tv-key-created-url https://.../tv?key=tv_.... (2) /tv as admin: dashboard renders, tv-last-update='Aggiornato 15:20:46' (HH:MM:SS), no tv-stale-banner. (3) page.route abort on **/api/tv/dashboard** for 40s -> tv-stale-banner appears, bbox 0,0,1920x1080 (full screen), text 'DATI NON AGGIORNATI da 42 s — ultimo aggiornamento 15:20:46 ...'. After unroute + 10s banner gone, tv-last-update advanced to 15:21:36. (4) Revoked created key via tv-key-revoke-<id> (confirm accepted) -> tv-key-revoked-<id> shown.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "TvDashboardPage.load: freshness is detected via r.data.timestamp !== lastFreshRef.ts. If the backend ever omits 'timestamp' (undefined), after the first response the 'at' never advances and a false stale banner appears after 30s even with a healthy server. Consider falling back to Date.now() when timestamp is missing.",
+    "Non-401 errors are silently swallowed in load(); acceptable since the stale banner now covers this case."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped per request)", "frontend": "100%"},
+  "seed_data_creation": "Created TV keys 'QA TV 122' ed7d7b40-7148-4e83-9bc1-29bffcdbe52e and 49014142-dae6-45cc-a6e2-d4eefe0352d9 (the second from a first run that crashed on a script error); both revoked at the end (keys cannot be deleted, only revoked).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login via API (login -> verify-2fa with pyotp secret from test_credentials), inject noc_token/noc_refresh_token into localStorage. Stale test: page.route('**/api/tv/dashboard**', lambda r: asyncio.ensure_future(r.abort())), wait 40s. Dialog for revoke uses window.confirm -> page.on('dialog') accept."
+}
