@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
+import { setIcmpFiltered } from "@/components/IcmpFilteredToggle";
 import { API } from "@/App";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -85,6 +86,20 @@ export default function AlertsPage() {
     e.stopPropagation();
     try { await axios.patch(`${API}/alerts/${alertId}`, { status: "acknowledged" }); fetchAlerts(); toast.success("Alert confermato"); }
     catch { toast.error("Errore"); }
+  };
+
+  const handleMarkIcmpFiltered = async (alert, e) => {
+    e.stopPropagation();
+    if (!window.confirm(`Segnare ${alert.device_name || alert.device_ip} come "ICMP sempre filtrato"? Il ping fallito non conterà più come segnale di down e l'alert verrà risolto.`)) return;
+    try {
+      await setIcmpFiltered(alert.device_ip, alert.client_id, true);
+      await axios.patch(`${API}/alerts/${alert.id}`, { status: "resolved" });
+      fetchAlerts();
+      toast.success("Dispositivo segnato come ICMP filtrato");
+    } catch (err) {
+      const d = err.response?.data?.detail;
+      toast.error(typeof d === "string" ? d : "Errore");
+    }
   };
 
   const handleResolve = async (alertId, e) => {
@@ -257,6 +272,11 @@ export default function AlertsPage() {
                           <Button size="sm" variant="outline" onClick={e => handleAcknowledge(alert.id, e)}
                             className="rounded-md text-[10px] h-6 px-2 border-[var(--bg-border)] hover:bg-[var(--bg-hover)]"
                             data-testid={`ack-btn-${alert.id}`}>ACK</Button>
+                        )}
+                        {alert.status !== "resolved" && (alert.source_type || "").startsWith("corr_icmp_filtered") && alert.device_ip && (
+                          <Button size="sm" variant="outline" onClick={e => handleMarkIcmpFiltered(alert, e)}
+                            className="rounded-md text-[10px] h-6 px-2 border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                            data-testid={`mark-icmp-filtered-btn-${alert.id}`}>Segna come ICMP filtrato</Button>
                         )}
                         {alert.status !== "resolved" && (
                           <Button size="sm" variant="outline" onClick={e => handleResolve(alert.id, e)}

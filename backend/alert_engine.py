@@ -946,7 +946,7 @@ def _vital_direct_down(md: Dict[str, Any], pd: Optional[Dict[str, Any]], now: da
     in modo sostenuto e FRESCO: >= VITAL_FAST_FAILURES fallimenti consecutivi
     e ultimo poll entro VITAL_L2_FRESH_SECONDS. In tal caso l'evidenza L2
     (FDB/ARP stantia del suo MAC) NON deve piu' tenerlo 'healthy'."""
-    if not pd or pd.get("reachable"):
+    if not pd or pd.get("reachable") or md.get("icmp_always_filtered"):
         return False
     last = pd.get("last_ping_at") or pd.get("last_poll")
     lp = _parse_dt(last)
@@ -1052,7 +1052,7 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
          "device_type": 1, "mac": 1, "mac_address": 1, "hostname": 1, "serial": 1,
          "sys_name": 1, "dns_name": 1, "netbios_name": 1, "datto_hostname": 1,
          "datto_uid": 1, "source": 1, "is_vital": 1, "hyperv_alert_on_off": 1,
-         "consecutive_ping_failures": 1},
+         "consecutive_ping_failures": 1, "icmp_always_filtered": 1},
     ).to_list(10000)
     if not targets:
         return 0

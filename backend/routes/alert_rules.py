@@ -216,3 +216,33 @@ async def mac_history(device_ip: str, client_id: Optional[str] = None, current_u
     hist = sorted(md.get("mac_history") or [], key=lambda h: h.get("at") or "", reverse=True)
     return {"current_mac": norm_mac(md.get("mac") or md.get("mac_address")) or None, "history": hist,
             "pending": md.get("mac_change_pending")}
+
+
+class IcmpFilteredIn(BaseModel):
+    value: bool
+    client_id: Optional[str] = None
+
+
+@router.put("/devices/by-ip/{device_ip}/icmp-filtered")
+async def set_icmp_filtered(device_ip: str, body: IcmpFilteredIn, current_user: dict = Depends(get_current_user)):
+    """Opzione "ICMP sempre filtrato": il ping fallito non conta come segnale negativo."""
+    if current_user.get("role") not in ("admin", "operator"):
+        raise HTTPException(403, "Riservato ad amministratori e operatori")
+    q = {"$or": [{"ip": device_ip}, {"ip_address": device_ip}]}
+    if body.client_id:
+        q["client_id"] = body.client_id
+    r = await db.managed_devices.update_many(q, {"$set": {"icmp_always_filtered": body.value,
+                                                         "icmp_always_filtered_by": current_user.get("email"),
+                                                         "icmp_always_filtered_at": datetime.now(timezone.utc).isoformat()}})
+    if not r.matched_count:
+        raise HTTPException(404, "Dispositivo non trovato")
+    return {"ok": True, "icmp_always_filtered": body.value}
+
+
+@router.get("/devices/by-ip/{device_ip}/icmp-filtered")
+async def get_icmp_filtered(device_ip: str, client_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+    q = {"$or": [{"ip": device_ip}, {"ip_address": device_ip}]}
+    if client_id:
+        q["client_id"] = client_id
+    md = await db.managed_devices.find_one(q, {"_id": 0, "icmp_always_filtered": 1})
+    return {"icmp_always_filtered": bool((md or {}).get("icmp_always_filtered")), "found": md is not None}
