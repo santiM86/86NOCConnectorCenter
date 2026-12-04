@@ -1,0 +1,34 @@
+{
+  "summary": "Frontend-only retest of P1.23 TV compact cards and P1.24 client page 'Salute Vitali'. Both features PASS. TV (24 clients, 1920x1080, compact grid 6x4): no .tvb-row-when in compact rows (0 found); footer tv-card-more shows 'da 2h 15m · +1 altri' on the 13 cards whose worst row is GIÙ, and only '+N altri' when the worst row has no duration (SEDE OFFLINE / SONDA OFFLINE, by design); 0 elements extend past a card's bottom edge; no client name is clipped (where a name wraps, it breaks between words, e.g. 'Studio Legale / Verdi'); no leaf text under 18px (names 29.76px). Client page /client/da3d6e40... Dispositivi tab: vital-health-header = '0 online | 0 offline | 4 senza dati | 0/4 vitali attivi'; vital-health-nodata present and orange. GET /api/overview/clients/{id}/vitals returns total 4 / online 0 / offline 0 / off 0 / nodata 4 (all stale), the same as the vital_list in /api/overview/clients. Panoramica row shows '4 STALE / 4' and KPI '0/4 online'. No page errors. Seed cleaned (Panoramica back to 1 client).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TvProblemCard compact row", "issue": "Short rows like 'SEDE OFFLINE · Fibra' and 'SEDE OFFLINE · TEST FAILOVER' are still cut off with an ellipsis ('SEDE OFFLINE ...'). The WAN label is hidden in all 7 cards with SEDE OFFLINE rows. Text is nowrap and only about 190px wide with font 0.85 scale.", "selector": ".tvb-grid.compact .tvb-row-txt", "priority": "LOW"},
+      {"component": "Routing", "issue": "/clients/<id> (plural, as written in the review request) shows a blank black page with no 404 or redirect. The real route is /client/<id>.", "selector": "App.js routes", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Client page Dispositivi", "issues": [
+        "PC-MARIO shows a red 'OFFLINE' badge in the device list, but the Salute Vitali header counts it as 'senza dati' (overview status is stale). The two parts of the same page disagree.",
+        "Panoramica says 'STALE' while the client page says 'senza dati' for the same state. The wording is inconsistent."
+      ]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional: on compact TV rows, let the text wrap to 2 lines or shorten 'SEDE OFFLINE' to 'OFFLINE', so the WAN label (e.g. Fibra) can be seen",
+    "Optional: make the device-row status badge on the Dispositivi tab use the same stale/nodata status as the header (PC-MARIO OFFLINE vs senza dati)",
+    "Optional: add a catch-all 404 route or redirect /clients/:id to /client/:id"
+  ],
+  "critical_code_review_comments": [
+    "TvProblemCard compact footer uses rows[0].when. That is correct because issueRows sorts by severity, but if the worst row has no duration (WAN offline), no duration is shown even when a lower row has one. Acceptable per spec.",
+    "get_client_vitals runs the full overview_data() (cached) to serve one client. Fine with the shared cache, but a cache miss costs a full recompute."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped)", "frontend": "100% (requested checks)"},
+  "seed_data_creation": "seed_tv_demo.py 23 run, then --clean run. Panoramica back to 1 client.",
+  "screenshots": ["/app/test_reports/shots/tv_compact_p124.jpeg", "/app/test_reports/shots/client_vitals_header.jpeg", "/app/test_reports/shots/panoramica_86bit.jpeg"],
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Client page route is /client/:id (singular). Tabs: data-testid tab-devices. Token is in localStorage 'noc_token'. Login: /login, then /2fa with TOTP secret from test_credentials.md. TV: click tv-audio-off-banner; the compact grid has class 'tvb-grid compact' when more than 12 clients have problems."
+}
