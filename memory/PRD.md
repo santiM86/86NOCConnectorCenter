@@ -10030,3 +10030,5 @@ Health null è normale HPE (usa i sottosistemi).
 ## P1.11 in corso.
 
 ## P1.11 step1: consegnato comando mongosh read-only (stati, top30 tipo/gravita/stato, duplicati per client/device/source_type, P1.14 risolti <10min 24h). Ipotesi: KPI conta active+acknowledged; molti resolver filtrano solo status active -> gli acknowledged non si chiudono mai. In attesa output.
+
+## P0.3 implementato (attesa conferma): notify_alert_telegram usa _resolve_client_config; flush_outbox risolve config per cliente. Test tests/test_telegram_client_override_p03.py 5/5. main 2394d93 ancora contiene backend/backend (191 file).

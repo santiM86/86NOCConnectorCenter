@@ -65,11 +65,9 @@ async def flush_outbox(db) -> int:
     """Per ogni cliente con alert in coda: se il più vecchio ha superato la finestra,
     invia UN messaggio con tutti i pending e li marca inviati."""
     try:
-        from alert_engine import get_config
+        from alert_engine import get_config, _resolve_client_config
         from telegram_notifier import send_telegram_text, send_alert_telegram
         cfg = await get_config(db)
-        if not cfg.get("telegram_enabled"):
-            return 0
         window = timedelta(minutes=int(cfg.get("telegram_batch_minutes") or 5))
         pending = await db.telegram_outbox.find({"sent": False}, {"_id": 0}).to_list(2000)
         if not pending:
@@ -93,8 +91,11 @@ async def flush_outbox(db) -> int:
             if now - oldest < window:
                 continue
             client_name = items[0].get("client_name") or "—"
-            chat_id = cfg.get("telegram_chat_id") or None
-            token = cfg.get("telegram_bot_token") or None
+            ccfg = await _resolve_client_config(db, cfg, items[0]["client_id"]) if items[0].get("client_id") else cfg
+            if not ccfg.get("telegram_enabled"):
+                continue
+            chat_id = ccfg.get("telegram_chat_id") or None
+            token = ccfg.get("telegram_bot_token") or None
             if len(items) == 1:
                 it = items[0]
                 res = await send_alert_telegram(db, title=it["title"], message=it.get("message", ""),

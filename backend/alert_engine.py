@@ -216,10 +216,12 @@ async def _dispatch_notification(db, cfg: Dict[str, Any], alert_doc: Dict[str, A
 
 async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
     """Invio Telegram riutilizzabile per alert generati FUORI dal motore
-    (C2, KEV, rogue, anomalie traffico, cambio IP). Rispetta la config globale:
-    canale 'telegram' abilitato + severità high/critical. Idempotente per doc."""
+    (C2, KEV, rogue, anomalie traffico, cambio IP). Rispetta la config globale e
+    l'override del cliente (canali, abilitazione, soglia, chat). Idempotente per doc."""
     try:
         cfg = await get_config(db)
+        if alert_doc.get("client_id"):
+            cfg = await _resolve_client_config(db, cfg, alert_doc["client_id"])
     except Exception:
         return False
     channels = cfg.get("channels") or ["push"]
