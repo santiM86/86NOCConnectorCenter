@@ -636,6 +636,8 @@ async def startup_event():
             logger.warning(f"seclog indexes: {_e_sl}")
         await ensure_arp_idx()
         await ensure_connectivity_idx()
+        import silent_errors as _silent_errors
+        await _silent_errors.ensure_indexes(db)
 
         await db.network_changes.create_index([("client_id", 1), ("timestamp", -1)])
 

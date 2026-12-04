@@ -22,6 +22,7 @@ per client_id). Stato offline persistito in `vital_offline_state` e
 `datto_offline_state` per calcolare la durata ed evitare alert duplicati.
 """
 from __future__ import annotations
+import silent_errors
 
 import asyncio
 import logging
@@ -196,8 +197,8 @@ async def _dispatch_notification(db, cfg: Dict[str, Any], alert_doc: Dict[str, A
         if await is_in_maintenance(db, alert_doc.get("client_id"),
                                    alert_doc.get("device_ip") or alert_doc.get("ip")):
             return
-    except Exception:
-        pass
+    except Exception as _se:
+        silent_errors.note("alert_engine._dispatch_notification", _se)
     channels = cfg.get("channels") or ["push"]
     # Web push
     if "push" in channels:
@@ -237,8 +238,8 @@ async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
             if await is_in_maintenance(db, alert_doc.get("client_id"),
                                        alert_doc.get("device_ip") or alert_doc.get("ip")):
                 return False
-        except Exception:
-            pass
+        except Exception as _se:
+            silent_errors.note("alert_engine.notify_alert_telegram", _se)
     if not _telegram_severity_ok(cfg, alert_doc.get("severity")):
         # I guasti hardware (alert_doc["force_telegram"]=True, es. iLO ventola/SMART/
         # firmware) bypassano la soglia minima Telegram: sono importanti a prescindere.
@@ -292,8 +293,8 @@ async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
         try:
             from telegram_batcher import record_message as _tg_record
             await _tg_record(db, _res, [alert_doc.get("id")], kind="alert")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _se:  # noqa: BLE001
+            silent_errors.note("alert_engine.notify_alert_telegram", _se)
         # Marca l'alert come "notificato su Telegram": serve per inviare UN SOLO
         # messaggio di rientro alla risoluzione (evita chat intasata).
         if not (_res or {}).get("success"):
@@ -303,8 +304,8 @@ async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
         try:
             if alert_doc.get("id"):
                 await db.alerts.update_one({"id": alert_doc["id"]}, {"$set": {"telegram_notified": True}})
-        except Exception:
-            pass
+        except Exception as _se:
+            silent_errors.note("alert_engine.notify_alert_telegram", _se)
         return True
     except Exception as e:  # noqa: BLE001
         logger.debug("notify_alert_telegram failed: %s", e)
@@ -358,8 +359,8 @@ async def notify_recovery_telegram(db, alert_doc: Dict[str, Any], detail: str = 
         try:
             from telegram_batcher import record_message as _tg_record
             await _tg_record(db, _rres, [alert_doc.get("id")], kind="recovery")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _se:  # noqa: BLE001
+            silent_errors.note("alert_engine.notify_recovery_telegram", _se)
         return True
     except Exception as e:  # noqa: BLE001
         logger.debug("notify_recovery_telegram failed: %s", e)
@@ -537,7 +538,8 @@ async def run_backbone_watchdog(db, cfg_global: Dict[str, Any]) -> dict:
         cname = client.get("name") or cid
         try:
             casc = await compute_switch_cascade(cid)
-        except Exception:
+        except Exception as _se:
+            silent_errors.note("alert_engine.run_backbone_watchdog", _se)
             continue
         cascade = casc.get("cascade", []) or []
         if not cascade:
@@ -930,8 +932,8 @@ async def _emit_recovery_notice(db, cfg, rec: Dict[str, Any]) -> None:
     rec["resolved_at"] = datetime.now(timezone.utc).isoformat()
     try:
         await _dispatch_notification(db, cfg, rec)
-    except Exception:
-        pass
+    except Exception as _se:
+        silent_errors.note("alert_engine._emit_recovery_notice", _se)
     await db.alerts.insert_one(dict(rec))
 
 
@@ -1159,8 +1161,8 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
                     ilo = await ce.resolve_ilo_power(db, security_manager, redfish_poller, ip)
                     if ilo:
                         v = ce.verdict_server(s, ilo)
-                except Exception:
-                    pass
+                except Exception as _se:
+                    silent_errors.note("alert_engine.run_vital_watchdog", _se)
         elif fam == "firewall":
             v = ce.verdict_firewall(s, majority_down=False)  # rifinito in pass 2
         elif fam == "switch":
@@ -1422,8 +1424,8 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
                 if await move_verification_pending(cid, ip):
                     logger.info("[corr] %s: alert offline rinviato, verifica cambio IP in corso", ip)
                     continue
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as _se:  # noqa: BLE001
+                silent_errors.note("alert_engine.run_vital_watchdog", _se)
 
         sev = v["severity"]
         prev_sev = state.get("severity")
@@ -1739,8 +1741,8 @@ async def run_new_device_watchdog(db, cfg_global: Dict[str, Any]) -> int:
                 try:
                     from alert_filter import invalidate_silence_cache
                     invalidate_silence_cache(client_id=cid)
-                except Exception:
-                    pass
+                except Exception as _se:
+                    silent_errors.note("alert_engine.run_new_device_watchdog", _se)
                 al = _mk_alert(cid, cname, "Discovery", "", "discovery", "low", "auto_promoted_vital",
                     f"⭐ {len(promoted)} dispositivi promossi a Vitali su {cname}",
                     f"Auto-promozione infrastruttura: {', '.join(promoted[:6])}"
@@ -1807,8 +1809,8 @@ async def _ups_power_loss(db, client_id: str, minutes: int = 20):
         )
         if ev:
             return True, ev.get("detail") or f"UPS {ev.get('device_ip','')} su batteria poco prima del down"
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("alert_engine._ups_power_loss", _se)
     # 2) Fallback: ultimi valori grezzi da metric_history (ups_charge_pct/runtime).
     q = {"client_id": client_id,
          "metric": {"$in": ["ups_charge_pct", "ups_runtime_min"]},
@@ -2103,8 +2105,8 @@ class AlertEngine:
             await self.db.alert_engine_config.update_one(
                 {"_id": "__runtime"}, {"$set": {**self.last_run}}, upsert=True,
             )
-        except Exception:
-            pass
+        except Exception as _se:
+            silent_errors.note("alert_engine.run_once", _se)
         return self.last_run
 
     async def _loop(self):
@@ -2132,5 +2134,5 @@ class AlertEngine:
         if self._task:
             try:
                 await self._task
-            except Exception:
-                pass
+            except Exception as _se:
+                silent_errors.note("alert_engine.stop", _se)

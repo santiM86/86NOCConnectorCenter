@@ -22,6 +22,7 @@ Concetti chiave:
 """
 
 from datetime import datetime, timezone, timedelta
+import silent_errors
 from typing import Any, Mapping, Optional
 
 
@@ -313,8 +314,8 @@ async def build_evidence_maps(
                 ip_evidence[de_ip] = evidence
             if de_mac and de_mac not in mac_evidence:
                 mac_evidence[de_mac] = evidence
-    except Exception:
-        pass
+    except Exception as _se:
+        silent_errors.note("liveness_resolver.build_evidence_maps", _se)
     return ip_evidence, mac_evidence
 
 
@@ -430,8 +431,8 @@ def compute_status(
                 if age_s < 1800:  # 30 min
                     return "online", "scanner_lan"
                 return "offline", None
-            except Exception:
-                pass
+            except Exception as _se:
+                silent_errors.note("liveness_resolver.compute_status", _se)
 
     # 4. Agent giu' e nessun poll → incerto/blackout; altrimenti mai polleato → pending
     if agent_down:
@@ -504,8 +505,8 @@ async def build_positive_evidence(db) -> PositiveEvidence:
                 try:
                     if now - datetime.fromisoformat(str(ls).replace("Z", "+00:00")) >= timedelta(minutes=30):
                         continue
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as _se:  # noqa: BLE001
+                    silent_errors.note("liveness_resolver.build_positive_evidence", _se)
             cid = dd.get("client_id")
             if dd.get("uid"):
                 ev.datto_uid.add((cid, dd["uid"]))
@@ -516,8 +517,8 @@ async def build_positive_evidence(db) -> PositiveEvidence:
                 mn = (_m or "").lower().replace("-", ":")
                 if mn:
                     ev.datto_mac.add((cid, mn))
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("liveness_resolver.build_positive_evidence", _se)
     try:
         async for snap in db.hyperv_snapshots.find({}, {"_id": 0, "client_id": 1, "vms": 1, "collected_at": 1}):
             ca = snap.get("collected_at")
@@ -525,12 +526,12 @@ async def build_positive_evidence(db) -> PositiveEvidence:
                 try:
                     if now - datetime.fromisoformat(str(ca).replace("Z", "+00:00")) >= timedelta(minutes=15):
                         continue
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as _se:  # noqa: BLE001
+                    silent_errors.note("liveness_resolver.build_positive_evidence", _se)
             for vm in (snap.get("vms") or []):
                 nm = _short_name(vm.get("name"))
                 if nm:
                     ev.hyperv[(snap.get("client_id"), nm)] = (vm.get("state") or "").strip()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("liveness_resolver.build_positive_evidence", _se)
     return ev
