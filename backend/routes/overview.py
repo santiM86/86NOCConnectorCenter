@@ -56,6 +56,11 @@ async def _degraded_overview(error: str) -> dict:
 @router.get("/overview/clients")
 async def get_clients_overview(current_user: dict = Depends(get_current_user)):
     """Returns aggregated status for all clients: WAN, devices, alerts, backup, printers."""
+    return await overview_data()
+
+
+async def overview_data() -> dict:
+    """Panoramica con cache condivisa: fonte unica dei contatori vitali anche per la TV (P1.22)."""
     now = time.monotonic()
     if _overview_cache["data"] is not None and now - _overview_cache["at"] < _OVERVIEW_TTL_S:
         return _overview_cache["data"]

@@ -7,8 +7,8 @@ export function PwaInstallBanner() {
   const [dismissed, setDismissed] = useState(false);
   const location = window.location.pathname;
 
-  // Non mostrare sulla pagina di login
-  if (!pwa?.installPrompt || pwa.isInstalled || dismissed || location === "/login") return null;
+  // Non mostrare sulla pagina di login ne' sulla dashboard TV
+  if (!pwa?.installPrompt || pwa.isInstalled || dismissed || location === "/login" || location.startsWith("/tv")) return null;
 
   return (
     <div

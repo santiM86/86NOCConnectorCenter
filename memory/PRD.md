@@ -10044,3 +10044,5 @@ Health null è normale HPE (usa i sottosistemi).
 ## P0.5 CONFERMATO. Salvataggio P0.3+P0.4+P0.5 da Marco. P1.22 in corso (+ QR indirizzo TV in TvKeysPage). Poi P1.23.
 
 ## P1.22 implementato: liveness.py rimosso, liveness_resolver.best_poll_record/dedup_poll_records (alert_engine._best_poll_record delega); tv_dashboard senza troncamenti + _warn_big, feed alert per cliente/severita top30 via aggregazione; frontend banner DATI NON AGGIORNATI >30s (timestamp invariato o errore), "Aggiornato hh:mm:ss"; QR in TvKeysPage. Test tests/test_tv_reliability_p122.py 3/3.
+
+## P1.22/23 aggiunte utente: vitali stale -> SENZA DATI arancione con tempo ultimo dato; stessi numeri TV/Panoramica/cliente (test confronto); backup TV = clienti con KO per ultimo esito job (dipende P1.12); layout: barra TUTTO OK/ATTENZIONE/GUASTO + ora, 4 numeri (VITALI GIU, SEDI OFFLINE, SENZA DATI, CLIENTI BACKUP KO), card problemi grandi max4 righe + durata + "+N altri", OK in striscia in basso, ticker info senza suono, font clamp TV 55". Screenshot 0/6/20 clienti.

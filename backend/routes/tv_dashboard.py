@@ -543,6 +543,11 @@ async def _compute_tv_dashboard():
     def _u_offline(u):
         return _status_map.get(_ukey(u)) == "offline"
 
+    # P1.22: i VITALI vengono dalla Panoramica (stesso calcolo, stessi numeri su tutte le pagine)
+    from routes.overview import overview_data
+    _ov = await overview_data()
+    _ov_vitals = {c.get("id"): (c.get("detail") or {}).get("vital_list") or [] for c in _ov.get("clients", [])}
+
     client_summaries = []
     all_offline_devices = []
     total_online = 0
@@ -609,7 +614,26 @@ async def _compute_tv_dashboard():
                 problem_devices.append(offline_dev)
                 all_offline_devices.append(offline_dev)
 
-        vital_down = [d for d in problem_devices if d.get("vital")]
+        _pd_by_ip = {u["device_ip"]: (u["pd"] or {}, u["md"] or {}) for u in client_units}
+
+        def _last_data(ip):
+            _pd, _md = _pd_by_ip.get(ip, ({}, {}))
+            return (_pd.get("unreachable_since") or _pd.get("last_ping_at") or _pd.get("last_poll")
+                    or _pd.get("last_seen") or _md.get("last_seen_at") or "")
+        _vl = _ov_vitals.get(cid, [])
+        vital_down, vital_nodata = [], []
+        for v in _vl:
+            if v.get("status") == "online":
+                continue
+            _ip = v.get("ip", "")
+            _last = _last_data(_ip)
+            row = {"ip": _ip, "name": _disp_name(cid, _ip) if _ip else v.get("name"), "client_name": client["name"],
+                   "client_id": cid, "vital": True, "device_type": v.get("type", ""), "status": v.get("status") or "unknown",
+                   "last_seen": _last, "last_data": _last}
+            if v.get("status") == "offline":
+                vital_down.append({**row, "down_since": _time_ago(_last) or "mai visto online"})
+            else:
+                vital_nodata.append({**row, "since": _time_ago(_last) or "mai ricevuti dati"})
 
         # Online devices list for this client (solo status == "online")
         online_devices = []
@@ -620,15 +644,9 @@ async def _compute_tv_dashboard():
 
         health = round((online / max(online + offline, 1)) * 100)
 
-        # Conteggio VITALI (per la vista mobile: metriche riferite ai soli vitali)
-        vital_total = 0
-        vital_online = 0
-        for u in client_units:
-            _md_u = u["md"] or {}
-            if (f"{cid}:{u['device_ip']}" in vital_map) or bool(_md_u.get("is_vital")):
-                vital_total += 1
-                if _u_online(u):
-                    vital_online += 1
+        # Conteggio VITALI: dalla Panoramica (fonte unica)
+        vital_total = len(_vl)
+        vital_online = sum(1 for v in _vl if v.get("status") == "online")
 
         # Hardware Health Matrix (rollup worst-of across iLO servers of this client)
         ilo_docs = [d for d in client_devices
@@ -654,6 +672,9 @@ async def _compute_tv_dashboard():
             "problem_devices": problem_devices[:8],
             "vital_down": vital_down[:12],
             "vital_down_count": len(vital_down),
+            "vital_total": vital_total,
+            "vital_online": vital_online,
+            "vital_nodata": vital_nodata,
             "online_devices": online_devices[:20],
             "printer_count": sum(1 for p in all_printers if p.get("client_id") == cid),
             "hardware_health": hw_health,
@@ -826,9 +847,17 @@ async def _compute_tv_dashboard():
         "investigating": bool(a.get("investigating")),
     } for a in rogue_rows]
 
+    _vt = sum(c["vital_total"] for c in client_summaries)
     return {
         "timestamp": now_iso,
         "global_stats": {
+            "vital_total": _vt,
+            "vital_online": sum(c["vital_online"] for c in client_summaries),
+            "vital_down": sum(c["vital_down_count"] for c in client_summaries),
+            "vital_nodata": sum(len(c["vital_nodata"]) for c in client_summaries),
+            "sites_offline": sum(1 for c in client_summaries
+                                 if any(w.get("status") == "offline" for w in c.get("wan_targets") or [])),
+            "clients_backup_ko": sum(1 for c in client_summaries if (c.get("backup") or {}).get("failed")),
             "total_clients": len(clients_raw),
             "total_devices": total_devices_count,
             "total_online": total_online,
