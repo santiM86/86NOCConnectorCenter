@@ -14,6 +14,7 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 import ShutdownDiagnosis from "@/components/ShutdownDiagnosis";
 import { MacHistorySection } from "@/components/MacHistorySection";
 import { NicPortsSection } from "@/components/NicPortsSection";
+import { IcmpFilteredToggle } from "@/components/IcmpFilteredToggle";
 import { SecondaryInterfacesSection } from "@/components/SecondaryInterfacesSection";
 import DattoInfoPanel from "@/components/DattoInfoPanel";
 
@@ -741,6 +742,7 @@ export default function DeviceInfoCard({ deviceIp, clientId = null, onClose = nu
             <Field label="Profilo" value={id.profile_key} />
             <Field label="OS Family" value={id.os_family} />
             <div className="pt-2 space-y-2">
+              <IcmpFilteredToggle deviceIp={deviceIp} clientId={clientId} />
               <NicPortsSection deviceIp={deviceIp} clientId={clientId} />
               <SecondaryInterfacesSection deviceIp={deviceIp} clientId={clientId} onChanged={() => onClose?.()} />
               <MacHistorySection deviceIp={deviceIp} clientId={clientId} />

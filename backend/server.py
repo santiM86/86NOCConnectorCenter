@@ -545,13 +545,16 @@ from middleware.origin_verify import OriginVerifyMiddleware
 _cors_raw = os.environ.get('CORS_ORIGINS', '')
 _cors_origins = [o.strip() for o in _cors_raw.split(',') if o.strip()]
 if not _cors_origins:
-    _cors_origins = ["https://*.emergentagent.com", "http://localhost:3000"]
+    _cors_origins = ["http://localhost:3000"]
+# Domini ammessi oltre a CORS_ORIGINS: di default solo *.86bit.it.
+# Per riattivare un ambiente esterno (es. anteprime Emergent) impostare CORS_ORIGIN_REGEX nel .env.
+_cors_regex = os.environ.get("CORS_ORIGIN_REGEX", r"https://([a-z0-9-]+\.)*86bit\.it")
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=_cors_origins,
-    allow_origin_regex=r"https://.*\.emergentagent\.com",
+    allow_origin_regex=_cors_regex,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-CSRF-Token"],
     expose_headers=["X-CSRF-Token", "X-RateLimit-Limit", "X-RateLimit-Remaining"],

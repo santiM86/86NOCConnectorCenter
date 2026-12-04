@@ -9992,3 +9992,21 @@ Health null è normale HPE (usa i sottosistemi).
 - Test: tests/test_deploy_pipeline_iter171.py 12/12
 - FIX regressione GitHub main: routes/agent_ws.py _bridge_ping_poll usava global_threshold non definito (NameError → stato device da ping agent mai aggiornato); ora letto da db.settings max_check_attempts (default 5) + max_check_attempts in projection
 - Rimossa cartella duplicata accidentale backend/backend/ (commit f0228c7 "updates", non importata) — da confermare con utente
+
+## iter172 — Messaggio "Deploy riuscito" (in attesa conferma, NON salvato)
+- Base: branch GitHub claude/ambiente-claude-code (PR #554, 8514196), niente emergentintegrations/extra-index
+- deploy_status.notify_success: Telegram via send_telegram_text (canale avvisi globale), dedup atomico per commit in github_deploy_audit (event deploy_success_notified), chiamato da finalize_on_boot
+- Test: test_deploy_success_telegram_once_per_commit (13/13 file)
+
+## P1.1 (in attesa conferma) — correlation_engine.verdict_server caso 5: l2_alive + datto_matched + datto_reliable False → icmp_filtered_datto_unreliable (non alertable). verdict_generic: riga icmp_filtered_l2 irraggiungibile (l2_alive → healthy prima). Test tests/test_correlation_icmp_filtered_p11.py 6/6
+- Brief revisione P0.1..P4.1 ricevuto: procedere un punto alla volta con conferma. Base: claude/ambiente-claude-code finché PR #554 non è unita. Deploy message confermato.
+- P1.1: datto_matched gia presente in gather_signals (riga 353). Aggiunti 2 test end-to-end gather_signals→verdict_server (8/8; con correlation_engine di gh/claude 2 falliscono). P0.1: inviati solo comandi di verifica salt (security.py: ARGUS_DATA_DIR default /app/backend/data, fallback salt deterministico da ENCRYPTION_KEY se path non scrivibile)
+
+## P1.2 (in attesa conferma) — icmp_always_filtered su managed_devices; gather_signals lo espone; verdict_server ramo 1.8 icmp_filtered_configured; verdict_generic + Datto online; _vital_direct_down ignora ping se flag; PUT/GET /api/devices/by-ip/{ip}/icmp-filtered; IcmpFilteredToggle in DeviceInfoCard; pulsante mark-icmp-filtered-btn in AlertsPage su corr_icmp_filtered*. Test tests/test_icmp_always_filtered_p12.py 7/7 (4 falliscono prima). UI testata iteration_171.
+## CODA brief: P1.3 → P1.9 (leader lock Mongo + comando systemctl cat) → P1.10 (igiene: prima lista source_type ricontrollabili/no) → P1.11 (mongosh read-only alert attivi per source_type/severity + max 1 attivo per client,device,source_type) → P1.12 (backup KO: solo ultimo esito per job) → P1.13 (cliente senza sonda: device sconosciuti, un alert connettore) → P1.14 (mongosh: risolti 24h <10min per source_type). P0.1 in attesa output comandi salt (NON toccare file salt).
+
+## P1.2 CONFERMATO.
+## CODA: P1.15 (dopo P1.14) suggerimento automatico ICMP filtrato: server che in 30gg non hanno mai risposto al ping ma MAC sempre vivo o Datto online -> SOLO proposta in pagina admin, MAI attivazione automatica.
+## P1.3 in corso (flapping).
+
+## P1.3 (in attesa conferma): alert_engine recovery_ok_cycles=3, reopen_window_minutes=15; _ok_observation/_vital_recovery_step/_vital_reopen in run_vital_watchdog; telegram_batcher autodelete attende max(autodelete, reopen window). Test tests/test_flapping_p13.py 6/6 (fallisce prima). Fuori scope: connector_offline in routes/connector.py (risoluzione immediata) — chiesto all utente.

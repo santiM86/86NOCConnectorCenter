@@ -4,7 +4,7 @@ import axios from "axios";
 import { API } from "@/App";
 import { toast } from "sonner";
 import {
-  Cpu, ShieldCheck, Drop, Activity, Lightning, Pulse, MagnifyingGlass,
+  Cpu, ShieldCheck, Drop, Pulse as Activity, Lightning, Pulse, MagnifyingGlass,
   Key, Warning, CheckCircle, Clock, Stack, HardDrives, ArrowsClockwise,
   Cloud, Sparkle, Eye, Trophy, ChartLine, ListBullets,
 } from "@phosphor-icons/react";

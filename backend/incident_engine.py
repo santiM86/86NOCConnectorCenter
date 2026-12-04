@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -13,7 +12,7 @@ from typing import Optional
 from database import db
 
 logger = logging.getLogger("incident_engine")
-MODEL = ("openai", "gpt-5.4")
+from llm_client import llm_complete, llm_configured, llm_model_label  # noqa: E402
 WINDOW_MIN = 30
 SEV_RANK = {"low": 0, "info": 0, "medium": 1, "high": 2, "critical": 3}
 SECURITY_SOURCES = ("ueba_", "seclog_", "osint", "shodan", "hornet", "nic_changed", "port_new_vm")
@@ -101,7 +100,7 @@ async def _open_incident(client_id: str, alerts: list[dict], entity: str, kind: 
                "tags": ["auto", kind], "auto_entity": entity, "source": "auto_correlation"}
         await db.incidents.insert_one(doc)
     await db.alerts.update_many({"id": {"$in": ids}}, {"$set": {"incident_id": inc_id}})
-    if top >= 2 and not existing and os.environ.get("EMERGENT_LLM_KEY"):
+    if top >= 2 and not existing and llm_configured():
         _bg.add(asyncio.create_task(_auto_investigate(inc_id)))
     return {"id": inc_id}
 
@@ -125,34 +124,29 @@ def _parse_json(raw: str) -> dict:
 
 
 class AiUnavailable(RuntimeError):
-    """Libreria AI assente sul server."""
+    """Funzione AI non disponibile (nessuna chiave AI configurata nel .env)."""
 
 
 async def investigate(incident_id: str, user: str) -> dict:
     inc = await db.incidents.find_one({"id": incident_id}, {"_id": 0})
     if not inc:
         raise ValueError("Incidente non trovato")
-    api_key = os.environ.get("EMERGENT_LLM_KEY")
-    if not api_key:
-        raise RuntimeError("EMERGENT_LLM_KEY non configurata")
+    if not llm_configured():
+        raise AiUnavailable("Investigazione AI non disponibile: chiave AI non configurata (ANTHROPIC_API_KEY o OPENAI_API_KEY nel .env)")
     ids = inc.get("alert_ids") or ([inc["alert_id"]] if inc.get("alert_id") else [])
     alerts = await db.alerts.find({"id": {"$in": ids}}, {"_id": 0, "created_at": 1, "severity": 1, "source_type": 1, "title": 1, "message": 1,
                                                        "device_ip": 1, "device_name": 1, "ueba_user": 1, "status": 1}).to_list(200)
     ctx = {"incident": {k: inc.get(k) for k in ("title", "description", "client_name", "device_ip", "device_name", "priority", "created_at")},
            "alerts": sorted(alerts, key=lambda a: a.get("created_at") or "")}
-    try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-    except ImportError:
-        raise AiUnavailable("Investigazione AI non disponibile: libreria emergentintegrations non installata sul server")
-    chat = LlmChat(api_key=api_key, session_id=f"incident-{incident_id}-{uuid.uuid4().hex[:6]}", system_message=AI_PROMPT).with_model(*MODEL)
-    raw = await chat.send_message(UserMessage(text=f"Indaga questo incidente.\n\nDATI (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}"))
+    raw = await llm_complete(AI_PROMPT, f"Indaga questo incidente.\n\nDATI (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}",
+                             session_id=f"incident-{incident_id}-{uuid.uuid4().hex[:6]}")
     raw = raw if isinstance(raw, str) else str(raw)
     try:
         result = _parse_json(raw)
     except Exception:
         result = {"headline": "Risposta AI non strutturata", "summary": raw[:3000], "actions": [], "evidence": [], "timeline": []}
     now = _now().isoformat()
-    inv = {"result": result, "at": now, "by": user, "model": f"{MODEL[0]}/{MODEL[1]}", "alerts_analyzed": len(alerts)}
+    inv = {"result": result, "at": now, "by": user, "model": llm_model_label(), "alerts_analyzed": len(alerts)}
     await db.incidents.update_one({"id": incident_id}, {"$set": {"ai_investigation": inv, "updated_at": now,
                                                                  **({"status": "in_progress"} if inc.get("status") == "open" else {})},
                                                         "$push": {"timeline": {"action": "ai_investigation", "user": user, "timestamp": now,

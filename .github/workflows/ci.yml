@@ -1,0 +1,41 @@
+name: CI (controlli sulle PR)
+
+# Gira su ogni Pull Request verso main. Non fa deploy: il deploy parte solo
+# dal push su main (deploy.yml). Se questo job è rosso, la PR non va unita.
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend - dipendenze e controlli
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verifica che requirements.txt si installi (come sul server)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+      - name: Errori gravi (sintassi, nomi non definiti)
+        run: |
+          pip install ruff
+          ruff check --select E9,F63,F7,F82 backend --exclude backend/tests,backend/backend
+      - name: Compilazione di tutti i file Python
+        run: python -m compileall -q backend -x 'backend/(tests|backend)/'
+
+  frontend:
+    name: Frontend - build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build di produzione
+        working-directory: frontend
+        run: |
+          yarn install
+          CI=false yarn build

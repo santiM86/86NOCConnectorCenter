@@ -351,6 +351,7 @@ def gather_signals(md: dict, pd: Optional[dict], ctx: dict) -> Dict[str, Any]:
         "datto_minutes": datto_minutes,
         "datto_reliable": datto_reliable,
         "datto_matched": dd is not None,
+        "icmp_always_filtered": bool(md.get("icmp_always_filtered")),
         "hyperv_state": hyperv_state,
         "vm_alert_on_off": bool(md.get("hyperv_alert_on_off")),
         "connector_live": connector_live,
@@ -406,6 +407,13 @@ def verdict_server(s: dict, ilo_power: Optional[str]) -> Dict[str, Any]:
                   "VM Running sull'host Hyper-V ma nessuna risposta di rete → VM accesa, "
                   "SO forse non risponde. Verifica.")
 
+    # 1.8) "ICMP sempre filtrato" impostato sul device: il ping fallito NON e' un segnale negativo.
+    #      Operativo se c'e' un'evidenza positiva (MAC vivo o Datto online) e Datto non lo da' offline;
+    #      con Datto offline o senza alcuna evidenza valgono i casi sotto.
+    if s.get("icmp_always_filtered") and s.get("datto") != "offline" and (s.get("l2_alive") or s.get("datto") == "online"):
+        return _V(True, False, "none", 75, "icmp_filtered_configured",
+                  "ICMP sempre filtrato (impostato sul dispositivo): ping ignorato, MAC vivo o Datto online → operativo.")
+
     # 2) Ping non raggiungibile — connettore cieco e Datto non conferma → incerto
     if not s.get("connector_live") and s.get("datto") != "offline":
         return _V(False, False, "none", 30, "connector_blind",
@@ -436,6 +444,13 @@ def verdict_server(s: dict, ilo_power: Optional[str]) -> Dict[str, Any]:
 
     # 5) Nessun segnale Datto
     if s.get("l2_alive"):
+        # Server noto a Datto ma Datto scartato (sync vecchio / blackout di massa): di norma
+        # questi server sono "icmp_filtered" (Datto online + MAC vivo). Senza Datto affidabile
+        # il solo MAC vivo NON basta per un alert: resta operativo finche' il MAC c'e'.
+        if s.get("datto_matched") and not s.get("datto_reliable", True):
+            return _V(True, False, "none", 50, "icmp_filtered_datto_unreliable",
+                      "Ping FAIL ma MAC vivo a L2; Datto momentaneamente non affidabile (sync vecchio o "
+                      "blackout) → server considerato operativo, nessun alert finche' il MAC resta vivo.")
         return _V(False, True, "high", 55, "icmp_filtered_l2",
                   "Ping FAIL ma MAC vivo a L2 (switch/ARP) → probabilmente ICMP filtrato, device presente.")
     return _V(False, True, "high", 80, "unreachable",
@@ -488,6 +503,9 @@ def verdict_generic(s: dict) -> Dict[str, Any]:
         return _V(False, False, "none", 0, "no_data", "Nessun dato di monitoraggio ancora disponibile.")
     if s.get("ping") is True or s.get("l2_alive"):
         return _V(True, False, "none", 100, "healthy", "Dispositivo raggiungibile.")
+    if s.get("icmp_always_filtered") and s.get("datto") == "online":
+        return _V(True, False, "none", 75, "icmp_filtered_configured",
+                  "ICMP sempre filtrato (impostato sul dispositivo): ping ignorato, Datto online → operativo.")
     # Hyper-V VM: stato host autorevole (come in verdict_server). Off/Saved/
     # Paused = spenta; alert SOLO se l'admin l'ha marcata "sempre accesa".
     hv = s.get("hyperv_state")

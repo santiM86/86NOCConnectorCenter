@@ -108,3 +108,6 @@ frontend/node_modules/.cache/default-development/8.pack_
 *.env
 frontend/build/dl/frontend-build-v1.tar.gz
 frontend/node_modules/.cache/default-development/0.pack
+
+# Claude Code (impostazioni personali)
+.claude/settings.local.json
