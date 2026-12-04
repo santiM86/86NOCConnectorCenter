@@ -4,11 +4,83 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter
+import hashlib
+import secrets
+import uuid
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
 from database import db
+from deps import get_current_user
 
 logger = logging.getLogger("tv_dashboard")
 router = APIRouter(prefix="/api/tv", tags=["tv-dashboard"])
+admin_router = APIRouter(prefix="/api/admin/tv-keys", tags=["tv-keys"])
+
+
+# ---- P0.5 Chiave TV per schermo (hashata, revocabile) ----
+def _hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+async def require_tv_access(request: Request, key: Optional[str] = Query(None)) -> dict:
+    """Accesso TV: chiave schermo valida (?key= o header X-TV-Key) oppure utente loggato."""
+    k = key or request.headers.get("X-TV-Key")
+    if k:
+        doc = await db.tv_keys.find_one({"key_hash": _hash_key(k), "revoked_at": None}, {"_id": 0, "id": 1, "name": 1})
+        if doc:
+            now = datetime.now(timezone.utc)
+            await db.tv_keys.update_one(
+                {"id": doc["id"], "$or": [{"last_used_at": None},
+                                          {"last_used_at": {"$lt": (now - timedelta(minutes=1)).isoformat()}}]},
+                {"$set": {"last_used_at": now.isoformat(),
+                          "last_ip": request.client.host if request.client else None}})
+            return {"tv_key": doc["id"]}
+    auth = request.headers.get("Authorization") or ""
+    if auth.lower().startswith("bearer "):
+        from fastapi.security import HTTPAuthorizationCredentials
+        return await get_current_user(request, HTTPAuthorizationCredentials(scheme="Bearer", credentials=auth[7:]))
+    raise HTTPException(status_code=401, detail="Chiave TV mancante o revocata")
+
+
+class TvKeyCreate(BaseModel):
+    name: str
+
+
+def _admin(current_user: dict) -> None:
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Solo admin")
+
+
+@admin_router.get("")
+async def list_tv_keys(current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    return await db.tv_keys.find({}, {"_id": 0, "key_hash": 0}).sort("created_at", -1).to_list(None)
+
+
+@admin_router.post("")
+async def create_tv_key(body: TvKeyCreate, current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    name = body.name.strip()[:80]
+    if not name:
+        raise HTTPException(status_code=400, detail="Nome schermo obbligatorio")
+    key = "tv_" + secrets.token_urlsafe(24)
+    doc = {"id": str(uuid.uuid4()), "name": name, "key_hash": _hash_key(key), "prefix": key[:7],
+           "created_at": datetime.now(timezone.utc).isoformat(), "created_by": current_user.get("email"),
+           "revoked_at": None, "last_used_at": None, "last_ip": None}
+    await db.tv_keys.insert_one(dict(doc))
+    logger.info("[tv-keys] creata chiave '%s' da %s", name, current_user.get("email"))
+    return {"id": doc["id"], "name": name, "key": key, "prefix": doc["prefix"]}
+
+
+@admin_router.post("/{key_id}/revoke")
+async def revoke_tv_key(key_id: str, current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    r = await db.tv_keys.update_one({"id": key_id, "revoked_at": None}, {"$set": {
+        "revoked_at": datetime.now(timezone.utc).isoformat(), "revoked_by": current_user.get("email")}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Chiave non trovata o gia' revocata")
+    return {"ok": True}
 
 
 # --- Hardware Health Matrix aggregation helpers ------------------------------
@@ -193,8 +265,8 @@ _tv_lock = asyncio.Lock()
 
 
 @router.get("/dashboard")
-async def tv_dashboard_data():
-    """Aggregated data for TV display. No auth required for easy TV setup."""
+async def tv_dashboard_data(_access: dict = Depends(require_tv_access)):
+    """Aggregated data for TV display. Richiede chiave TV dello schermo o utente loggato (P0.5)."""
     if _tv_cache["data"] is not None and time.monotonic() - _tv_cache["at"] < _TV_TTL_S:
         return _tv_cache["data"]
     async with _tv_lock:
@@ -769,7 +841,7 @@ async def _compute_tv_dashboard():
 
 
 @router.get("/clients/{client_id}/hardware-health")
-async def client_hardware_health(client_id: str):
+async def client_hardware_health(client_id: str, _access: dict = Depends(require_tv_access)):
     """Aggregate hardware Health Matrix for all iLO servers of a client.
     Returns {subsystems, ilo_server_count, per_device[]}. No auth (same as TV board)."""
     docs = await db.device_poll_status.find(

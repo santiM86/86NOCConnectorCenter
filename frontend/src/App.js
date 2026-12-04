@@ -45,6 +45,7 @@ const NetworkPathDiagnosisPage = lazyRetry(() => import("@/pages/NetworkPathDiag
 const DiagnosisCatalogPage = lazyRetry(() => import("@/pages/DiagnosisCatalogPage"));
 const EntityInventoryPage = lazyRetry(() => import("@/pages/EntityInventoryPage"));
 const AlertEngineSettingsPage = lazyRetry(() => import("@/pages/AlertEngineSettingsPage"));
+const TvKeysPage = lazyRetry(() => import("@/pages/TvKeysPage"));
 const FingerbankSettingsPage = lazyRetry(() => import("@/pages/FingerbankSettingsPage"));
 const OutageSourcesSettingsPage = lazyRetry(() => import("@/pages/OutageSourcesSettingsPage"));
 const EncryptionPage = lazyRetry(() => import("@/pages/EncryptionPage"));
@@ -197,7 +198,7 @@ const AuthProvider = ({ children }) => {
       (res) => res,
       async (error) => {
         const originalRequest = error.config;
-        if (error.response?.status === 401 && !originalRequest._retry && !originalRequest.url?.includes("/auth/")) {
+        if (error.response?.status === 401 && !originalRequest._retry && !originalRequest.url?.includes("/auth/") && !originalRequest.url?.includes("/api/tv/")) {
           originalRequest._retry = true;
           const refreshToken = localStorage.getItem("noc_refresh_token");
           if (refreshToken) {
@@ -294,6 +295,7 @@ function App() {
               <Route path="settings/omada" element={<OmadaSettingsPage />} />
               <Route path="tools/path-trace" element={<NetworkPathDiagnosisPage />} />
               <Route path="settings/alert-engine" element={<AlertEngineSettingsPage />} />
+              <Route path="settings/tv-keys" element={<TvKeysPage />} />
               <Route path="settings/fingerbank" element={<FingerbankSettingsPage />} />
               <Route path="settings/outage-sources" element={<OutageSourcesSettingsPage />} />
               <Route path="settings/encryption" element={<EncryptionPage />} />

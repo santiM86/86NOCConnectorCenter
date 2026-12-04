@@ -135,7 +135,24 @@ function issues(c) {
 const WAN_COLOR = { online: "#22c55e", filtered: "#eab308", degraded: "#eab308", offline: "#ef4444", unknown: "#6b7280" };
 const WAN_LABEL = { online: "OK", filtered: "FILTRATA", degraded: "DEGRADATA", offline: "OFFLINE", unknown: "N/D" };
 
+/* P0.5: chiave dello schermo TV da ?key= (salvata in localStorage e tolta dall'indirizzo) */
+const TV_KEY_STORAGE = "argus_tv_key";
+function readTvKey() {
+  const params = new URLSearchParams(window.location.search);
+  const k = params.get("key");
+  if (k) {
+    localStorage.setItem(TV_KEY_STORAGE, k);
+    params.delete("key");
+    const qs = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
+    return k;
+  }
+  return localStorage.getItem(TV_KEY_STORAGE);
+}
+
 export default function TvDashboardPage() {
+  const tvKey = useMemo(readTvKey, []);
+  const [authError, setAuthError] = useState(false);
   const [data, setData] = useState(null);
   const [clock, setClock] = useState(new Date());
   const { soundOn, init, check, popups, dismiss, testAlarm } = useAlarmSystem();
@@ -147,7 +164,9 @@ export default function TvDashboardPage() {
     return () => { clearInterval(a); clearInterval(b); };
   }, []);
   useEffect(() => { if (data) check(data); }, [data, check]);
-  const load = () => axios.get(`${API}/tv/dashboard`).then(r => setData(r.data)).catch(() => {});
+  const load = () => axios.get(`${API}/tv/dashboard`, { headers: tvKey ? { "X-TV-Key": tvKey } : {} })
+    .then(r => { setAuthError(false); setData(r.data); })
+    .catch(e => { if (e.response?.status === 401) setAuthError(true); });
 
   const clients = useMemo(() => {
     if (!data?.clients) return [];
@@ -180,6 +199,12 @@ export default function TvDashboardPage() {
 
   const hasCrit = clients.some(c => c._i.crit);
 
+  if (authError) return (
+    <div className="tv-boot" data-testid="tv-auth-error">
+      <p style={{ fontSize: "clamp(24px, 3vw, 56px)", color: "#ef4444", fontWeight: 800 }}>SCHERMO TV NON AUTORIZZATO</p>
+      <p style={{ fontSize: "clamp(14px, 1.4vw, 28px)" }}>Chiave mancante o revocata: apri l'indirizzo con la chiave generata in Impostazioni → Schermi TV.</p>
+    </div>
+  );
   if (!data) return <div className="tv-boot" onClick={init}><div className="tv-boot-spin" /><p>CONNESSIONE AD ARGUS…</p></div>;
 
   return (
