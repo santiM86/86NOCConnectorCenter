@@ -45,3 +45,37 @@ def test_generic_l2_alive_never_alerts():
     # verdict_generic: con MAC vivo il device e' gia' "healthy" (la riga icmp_filtered_l2 e' irraggiungibile)
     assert verdict_generic(sig(l2_alive=True, datto_reliable=False))["alertable"] is False
     assert verdict_generic(sig(l2_alive=False))["root_cause"] == "unreachable"
+
+
+# ── Percorso reale: gather_signals() con contesto finto → verdict_server() ─────
+def _ctx(cid, mac, ip, reason="sync_stale", mac_alive=True):
+    """Contesto come build_context(): chiavi MAC normalizzate (maiuscolo, ":")."""
+    mac = mac.upper()
+    dev = {"online": True, "datto_last_seen": None}
+    return {
+        "ip_ev": {}, "mac_ev": ({mac: True} if mac_alive else {}), "offline_clients": set(),
+        "source_health": {cid: {"connector_reliable": True, "datto_reliable": False, "datto_reason": reason}},
+        "datto": {cid: {"by_uid": {"u1": dev}, "by_mac": {mac: dev}, "by_ip": {ip: dev}, "by_name": {}, "by_host": {}}},
+        "wan": {}, "hyperv": {},
+    }
+
+
+def test_gather_signals_server_in_datto_unreliable_l2_alive_no_alert():
+    from correlation_engine import gather_signals
+    cid, mac, ip = "cli-galvan", "00:15:5d:aa:bb:01", "192.168.10.5"
+    md = {"client_id": cid, "ip": ip, "mac": mac.upper(), "name": "SRVDATIGAL", "device_type": "server"}
+    pd = {"reachable": False, "consecutive_failures": 10, "last_poll": "2026-12-03T17:00:00+00:00"}
+    s = gather_signals(md, pd, _ctx(cid, mac, ip))
+    assert s["ping"] is False and s["l2_alive"] is True
+    assert s["datto_matched"] is True and s["datto_reliable"] is False and s["datto"] is None
+    v = verdict_server(s, None)
+    assert v["alertable"] is False and v["root_cause"] == "icmp_filtered_datto_unreliable"
+
+
+def test_gather_signals_server_in_datto_unreliable_mac_gone_alerts():
+    from correlation_engine import gather_signals
+    cid, mac, ip = "cli-galvan", "00:15:5d:aa:bb:01", "192.168.10.5"
+    md = {"client_id": cid, "ip": ip, "mac": mac, "name": "SRVDATIGAL", "device_type": "server"}
+    pd = {"reachable": False, "consecutive_failures": 10, "last_poll": "2026-12-03T17:00:00+00:00"}
+    v = verdict_server(gather_signals(md, pd, _ctx(cid, mac, ip, mac_alive=False)), None)
+    assert v["alertable"] is True and v["root_cause"] == "unreachable"

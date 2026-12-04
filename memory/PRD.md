@@ -10000,3 +10000,4 @@ Health null è normale HPE (usa i sottosistemi).
 
 ## P1.1 (in attesa conferma) — correlation_engine.verdict_server caso 5: l2_alive + datto_matched + datto_reliable False → icmp_filtered_datto_unreliable (non alertable). verdict_generic: riga icmp_filtered_l2 irraggiungibile (l2_alive → healthy prima). Test tests/test_correlation_icmp_filtered_p11.py 6/6
 - Brief revisione P0.1..P4.1 ricevuto: procedere un punto alla volta con conferma. Base: claude/ambiente-claude-code finché PR #554 non è unita. Deploy message confermato.
+- P1.1: datto_matched gia presente in gather_signals (riga 353). Aggiunti 2 test end-to-end gather_signals→verdict_server (8/8; con correlation_engine di gh/claude 2 falliscono). P0.1: inviati solo comandi di verifica salt (security.py: ARGUS_DATA_DIR default /app/backend/data, fallback salt deterministico da ENCRYPTION_KEY se path non scrivibile)
