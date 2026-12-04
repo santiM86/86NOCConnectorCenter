@@ -1,0 +1,26 @@
+{
+  "summary": "Frontend tests for P1.26 and P1.12 at 1920x1080, logged in as admin with 2FA. Everything passed. Client 86BIT_Office: the client-kpi-connector tile shows OFFLINE in red rgb(255,59,48) with the sub-text 'nessuna sonda attiva'. The vitals API agrees (connector_online=false). On the Panoramica tab, overview-connector-card has a red dot (bg-red-500) and overview-connector-offline shows 'SONDA OFFLINE — nessun agent attivo'. The BACKUP tile shows 'SENZA DATI' with sub-text '1 senza dati' and no longer shows '1 KO'. The Backup tab shows 4 VMs: 3 Success, 0 Failed, 0 Warning, 1 without data (SRVDC). On the dashboard '/', the 86BIT_Office row shows backup '1 WARN / 4' and the BACKUP KO KPI is 0, so there is no KO. TV with seed 20: compact cards show 'SEDE GIÙ · Fibra' in full (5 of 5, scrollWidth<=clientWidth). TV with seed 6: large cards show 'SEDE OFFLINE · Fibra'. Regression: PC-MARIO shows SENZA DATI and /pagina-inesistente shows 'Pagina non trovata'. Demo data cleaned with --clean (1 client left).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "WAN status for 86BIT_Office on TV vs Dashboard", "issue": "On TV, 86BIT_Office shows 'SEDE OFFLINE · TEST FAILOVER' and 'SEDE OFFLINE · TEST ISOLATO'. These come from old test entries in wan_probe_results that were not created by this run. The Dashboard WAN column and the client WAN tile both show OK. Either the test entries should be removed, or the TV and Dashboard should use the same WAN data.", "affected_selectors": [".tvb-row-txt"]}
+    ],
+    "design_issues": [
+      {"screen": "Client page BACKUP tile vs Dashboard", "issues": ["The same state has two different labels: the client tile says 'SENZA DATI' and the dashboard row says '1 WARN / 4'. ClientStatusTable adds stale VMs to the WARN count.", "The Backup StatBox has no data-testid (e.g. client-kpi-backup)."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional: label the backup state the same way on the dashboard and the client page (show stale as 'SENZA DATI' instead of 'WARN' in ClientStatusTable)",
+    "Optional: add data-testid='client-kpi-backup' to the Backup StatBox",
+    "Optional: delete the old wan_probe_results entries labelled TEST FAILOVER / TEST ISOLATO for 86BIT_Office, or make the TV and Dashboard use the same WAN data"
+  ],
+  "critical_code_review_comments": ["ClientOverviewPage.js is about 5400 lines and should be split into modules"],
+  "updated_files": ["/app/test_reports/iteration_180.json"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100%"},
+  "seed_data_creation": "Ran seed_tv_demo.py 20, then 6, then --clean. Cleanup confirmed: 1 client left.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: POST /api/auth/login, then /api/auth/verify-2fa with a pyotp code. Set localStorage noc_token on /login after waiting for networkidle (otherwise you get an 'execution context destroyed' error), then goto with domcontentloaded. TV row text uses the .tvb-row-txt class. wan_probe_results has old TEST FAILOVER/ISOLATO entries for 86BIT_Office."
+}

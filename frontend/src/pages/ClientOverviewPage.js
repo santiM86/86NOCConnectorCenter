@@ -480,7 +480,7 @@ export default function ClientOverviewPage() {
             const tot = m365Total + vmTotal + backups.length;
             sub = tot > 0 ? `${okTot}/${tot} protetti` : "tutto ok";
           }
-          return <StatBox label="Backup" value={value} color={color} sub={sub} />;
+          return <StatBox label="Backup" value={value} color={color} sub={sub} data-testid="client-kpi-backup" />;
         })()}
       </div>
 
