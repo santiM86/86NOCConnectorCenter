@@ -678,7 +678,6 @@ async def _fanout_vm_alert(vm: dict, severity: str, reason: str, now_iso: str) -
             ctx.append(f"offsite: {vm.get('offsite_status_raw') or vm.get('offsite_status')}")
         msg = f"{title_reason} per la VM {vm['vm_name']} (" + ", ".join(ctx) + ")"
 
-        existing = await db.alerts.find_one({"id": alert_id}, {"_id": 0, "status": 1})
         doc = {
             "id": alert_id,
             "client_id": client["id"],
@@ -697,15 +696,8 @@ async def _fanout_vm_alert(vm: dict, severity: str, reason: str, now_iso: str) -
             "device_type": "backup",
             "last_seen": now_iso,
         }
-        if existing:
-            if existing.get("status") == "resolved":
-                doc["status"] = "active"
-                doc["resolved_at"] = None
-            await db.alerts.update_one({"id": alert_id}, {"$set": doc})
-        else:
-            doc.update({"status": "active", "acknowledged_by": None,
-                        "acknowledged_at": None, "resolved_at": None, "created_at": now_iso})
-            await db.alerts.insert_one(doc)
+        from alert_filter import upsert_recheck_alert
+        await upsert_recheck_alert(db, doc, now_iso)
         touched += 1
     return touched
 
@@ -748,7 +740,6 @@ async def _sync_vm_alerts_for_client(client_id: str, mapping_entries: list[Any])
         sev = v.get("alert_severity") or "medium"
         reason = v.get("alert_reason") or "warning"
         alert_id = f"vmbackup-{client_id}-{v['customer_name']}-{v['vm_id']}"[:200]
-        existing = await db.alerts.find_one({"id": alert_id}, {"_id": 0, "status": 1})
         title_reason = {
             "failed": "Backup VM fallito",
             "warning": "Backup VM warning",
@@ -768,15 +759,8 @@ async def _sync_vm_alerts_for_client(client_id: str, mapping_entries: list[Any])
             "device_name": f"{v['vm_name']} ({v.get('host_name')})",
             "device_type": "backup", "last_seen": now_iso,
         }
-        if existing:
-            if existing.get("status") == "resolved":
-                doc["status"] = "active"
-                doc["resolved_at"] = None
-            await db.alerts.update_one({"id": alert_id}, {"$set": doc})
-        else:
-            doc.update({"status": "active", "acknowledged_by": None,
-                        "acknowledged_at": None, "resolved_at": None, "created_at": now_iso})
-            await db.alerts.insert_one(doc)
+        from alert_filter import upsert_recheck_alert
+        await upsert_recheck_alert(db, doc, now_iso)
         synced += 1
     return synced
 

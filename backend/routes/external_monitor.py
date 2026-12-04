@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from database import db
 from deps import get_current_user, require_admin, audit_logger, check_nosql_injection, sanitize_string
 from audit import AuditAction
-from alert_filter import insert_alert_if_emit
+from alert_filter import insert_alert_if_emit, touch_alert
 import uuid
 
 logger = logging.getLogger("external_monitor")
@@ -991,6 +991,12 @@ async def run_probe_cycle():
                         {"$set": {"status": "resolved", "resolved_at": now_iso}},
                     )
 
+            # Condizione invariata (WAN ancora giu'/degradata, linea ancora in failover/isolata): heartbeat
+            if prev_status == r["status"] and r["status"] in ("offline", "degraded"):
+                await touch_alert(db, {"device_id": tid, "source_type": "external_monitor"})
+            if r.get("line_state") in ("failover", "isolated") and r.get("line_state") == prev_line_state:
+                await touch_alert(db, {"device_id": f"{tid}:line", "source_type": "external_monitor_line"})
+
             # ---- Alert FAILOVER / cliente ISOLATO (linea backup) ----
             line_state = r.get("line_state", "no_backup")
             if line_state in ("failover", "isolated") and line_state != prev_line_state:
@@ -1208,6 +1214,7 @@ async def run_isp_outage_watch():
                                key, entry["isp_name"], len(clients))
             elif ext.get("widespread") and active:
                 await db.isp_outage_state.update_one({"asn": key}, {"$set": {"last_seen": now_iso}})
+                await touch_alert(db, {"source_type": "isp_outage_watch", "isp_outage.asn": key})
             elif not ext.get("widespread") and active:
                 # RECOVERY: outage rientrato
                 await db.alerts.update_many(

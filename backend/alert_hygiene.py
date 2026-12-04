@@ -11,6 +11,7 @@
    ha il polso della giornata senza scorrere i singoli messaggi.
 """
 import logging
+import re
 from datetime import datetime, timezone, timedelta
 
 try:
@@ -33,30 +34,52 @@ async def _medium_max_age_hours(db) -> int:
         return DEFAULT_MEDIUM_MAX_AGE_HOURS
 
 
+# P1.10 — sorgenti RICONTROLLABILI: rivalutano la condizione e chiudono l'alert da sole al rientro,
+# aggiornando last_seen_at/last_seen a ogni valutazione. Mai chiuse per eta'; solo se la sorgente
+# tace da SILENT_SOURCE_DAYS (sorgente disattivata/cliente rimosso).
+_RECHECKABLE_RE = re.compile(
+    r"^(backup|threshold_.*|vendor_.*|redfish_direct|redfish_health_monitor|predictive_.*|corr_.*"
+    r"|datto_server_offline|datto_sync_stale|hyperv_vm_down|connector_offline|zyxel_offline|monitoring_stale"
+    r"|external_monitor|external_monitor_line|latency_anomaly|pre_down_warning|kev_exposure|osint_cert_expiry"
+    r"|osint_exposed_service|metric_rule|new_devices_detected|connector_watchdog|agent_watchdog|isp_outage_watch)$")
+SILENT_SOURCE_DAYS = 7
+
+
+def is_recheckable(source_type: str) -> bool:
+    return bool(_RECHECKABLE_RE.match(source_type or ""))
+
+
 async def expire_stale_alerts(db) -> int:
-    """Auto-risolve gli alert medium/low più vecchi della soglia. Ritorna il numero risolti."""
+    """Auto-risolve gli alert medium/low: eventi singoli (e tipi sconosciuti) oltre la soglia,
+    ricontrollabili solo se la sorgente non li aggiorna da SILENT_SOURCE_DAYS. Ritorna il numero risolti."""
     try:
         hours = await _medium_max_age_hours(db)
-        cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
-        now_iso = datetime.now(timezone.utc).isoformat()
-        res = await db.alerts.update_many(
-            {
-                "status": "active",
-                "severity": {"$in": ["medium", "low"]},
-                "created_at": {"$lt": cutoff},
-            },
-            {"$set": {
-                "status": "resolved",
-                "resolved_at": now_iso,
-                "resolution_note": f"Auto-scaduto (igiene allarmi: oltre {hours}h senza rientro)",
-                "resolution_reason": "expired",
-                "auto_expired": True,
-            }},
-        )
-        n = res.modified_count
-        if n:
-            logger.info(f"Alert hygiene: auto-risolti {n} alert medium/low oltre {hours}h")
-        return n
+        now = datetime.now(timezone.utc)
+        cutoff = (now - timedelta(hours=hours)).isoformat()
+        silent_cutoff = (now - timedelta(days=SILENT_SOURCE_DAYS)).isoformat()
+        now_iso = now.isoformat()
+        expired = silent = 0
+        async for a in db.alerts.find(
+                {"status": "active", "severity": {"$in": ["medium", "low"]}, "created_at": {"$lt": cutoff}},
+                {"_id": 0, "id": 1, "source_type": 1, "created_at": 1, "last_seen_at": 1, "last_seen": 1}):
+            if is_recheckable(a.get("source_type")):
+                heartbeat = max(str(a.get(k) or "") for k in ("last_seen_at", "last_seen", "created_at"))
+                if heartbeat >= silent_cutoff:
+                    continue
+                upd = {"resolution_note": f"Auto-chiuso: la sorgente non lo aggiorna da oltre {SILENT_SOURCE_DAYS} giorni",
+                       "resolution_reason": "source_silent"}
+                silent += 1
+                logger.warning("Alert hygiene: sorgente muta da %d gg, chiudo %s (%s)",
+                               SILENT_SOURCE_DAYS, a["id"], a.get("source_type"))
+            else:
+                upd = {"resolution_note": f"Auto-scaduto (igiene allarmi: oltre {hours}h senza rientro)",
+                       "resolution_reason": "expired"}
+                expired += 1
+            await db.alerts.update_one({"id": a["id"], "status": "active"}, {"$set": {
+                **upd, "status": "resolved", "resolved_at": now_iso, "auto_expired": True}})
+        if expired or silent:
+            logger.info(f"Alert hygiene: auto-risolti {expired} eventi medium/low oltre {hours}h, {silent} con sorgente muta")
+        return expired + silent
     except Exception as e:
         logger.error(f"Alert hygiene error: {e}", exc_info=True)
         return 0

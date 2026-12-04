@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timezone
 
 from database import db
-from alert_filter import insert_alert_if_emit
+from alert_filter import insert_alert_if_emit, touch_alert
 from liveness_resolver import down_phase, build_clients_without_online_agent
 
 logger = logging.getLogger("pre_alarm")
@@ -49,6 +49,7 @@ async def scan_all() -> dict:
         existing = await db.alerts.find_one({"dedup_key": dedup, "status": "active"}, {"_id": 0, "id": 1})
         if phase == "prealarm":
             if existing:
+                await touch_alert(db, {"id": existing["id"]})  # ancora in pre-allarme: heartbeat
                 continue
             name = v.get("name") or ip
             alert = {

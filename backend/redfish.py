@@ -237,6 +237,8 @@ class RedfishPoller:
             "created_at": {"$gte": since},
         })
         if existing:
+            from alert_filter import touch_alert
+            await touch_alert(self.db, {"id": existing["id"]})  # iLO ancora irraggiungibile: heartbeat
             return
 
         alert_doc = {

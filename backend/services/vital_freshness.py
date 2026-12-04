@@ -26,7 +26,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 
 from database import db
-from alert_filter import insert_alert_if_emit
+from alert_filter import insert_alert_if_emit, touch_alert
 
 logger = logging.getLogger("vital_freshness")
 
@@ -172,6 +172,8 @@ async def scan_all() -> dict:
                 resolved += 1
             continue
 
+        if existing:
+            await touch_alert(db, {"id": existing["id"]})  # ancora non aggiornato: heartbeat
         # Alert solo oltre la soglia piu' alta (dopo che il nudge ha avuto tempo)
         if do_alert and age >= stale_after and not existing:
             name = v.get("name") or ip

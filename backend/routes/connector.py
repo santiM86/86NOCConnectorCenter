@@ -1827,6 +1827,10 @@ async def _check_device_thresholds(client_id: str, dev: dict, prev_status: Optio
                 "message": f"{device_name} ({device_ip}) non risponde al polling SNMP/Ping",
                 "source_type": "connector_offline",
             })
+    elif not reachable and not prev_reachable and prev_status:
+        # ancora offline: heartbeat sull'alert esistente (igiene P1.10)
+        from alert_filter import touch_alert
+        await touch_alert(db, {"client_id": client_id, "device_ip": device_ip, "source_type": "connector_offline"})
     elif reachable and not prev_reachable:
         alerts_to_create.append({
             "severity": "low",

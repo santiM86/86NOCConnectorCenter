@@ -280,3 +280,22 @@ async def insert_alert_if_emit(db, alert_doc: dict, force: bool = False) -> bool
             pass
     await db.alerts.insert_one(alert_doc)
     return True
+
+
+async def upsert_recheck_alert(db, doc: dict, now_iso: str) -> str:
+    """Alert con id deterministico di una sorgente ricontrollabile (es. backup): crea, aggiorna o RIAPRE
+    lo stesso documento (created_at invariato, reopened_count+1). Nessuna notifica. Ritorna l'azione."""
+    doc = {**doc, "last_seen_at": now_iso}
+    existing = await db.alerts.find_one({"id": doc["id"]}, {"_id": 0, "status": 1})
+    if not existing:
+        await db.alerts.insert_one({**doc, "status": "active", "acknowledged_by": None, "acknowledged_at": None,
+                                    "resolved_at": None, "created_at": now_iso})
+        return "created"
+    if existing.get("status") == "resolved":
+        await db.alerts.update_one({"id": doc["id"]}, {
+            "$set": {**doc, "status": "active", "resolved_at": None, "resolution_reason": None,
+                     "resolution_note": None, "auto_expired": None, "last_reopened_at": now_iso},
+            "$inc": {"reopened_count": 1}})
+        return "reopened"
+    await db.alerts.update_one({"id": doc["id"]}, {"$set": doc})
+    return "updated"

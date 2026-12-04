@@ -440,7 +440,6 @@ async def _fanout_backup_alert(
         if not any(_matches_client_filter(it, tenant, sub_group) for it in raw):
             continue
         alert_id = f"backup-hornet-{client['id']}-{tenant}-{workload_id}"[:200]
-        existing = await db.alerts.find_one({"id": alert_id}, {"_id": 0, "status": 1})
         update_doc = {
             "id": alert_id,
             "client_id": client["id"],
@@ -458,19 +457,9 @@ async def _fanout_backup_alert(
             "device_type": "backup",
             "last_seen": now_iso,
         }
-        if existing:
-            # Riapri se era resolved e c'e` ancora il fallimento
-            if existing.get("status") == "resolved":
-                update_doc["status"] = "active"
-                update_doc["resolved_at"] = None
-            await db.alerts.update_one({"id": alert_id}, {"$set": update_doc})
-        else:
-            update_doc["status"] = "active"
-            update_doc["acknowledged_by"] = None
-            update_doc["acknowledged_at"] = None
-            update_doc["resolved_at"] = None
-            update_doc["created_at"] = now_iso
-            await db.alerts.insert_one(update_doc)
+        # Riapre lo STESSO alert se era chiuso e il fallimento c'e' ancora (creazione invariata, nessun Telegram)
+        from alert_filter import upsert_recheck_alert
+        await upsert_recheck_alert(db, update_doc, now_iso)
         touched += 1
     return touched
 
@@ -1374,7 +1363,6 @@ async def _sync_alerts_for_client(client_id: str, mapping_entries: list[Any]) ->
         full_msg = msg + " (" + ", ".join(ctx) + ")"
         # Crea solo per il client_id specifico
         alert_id = f"backup-hornet-{client_id}-{w.get('tenant')}-{w.get('workload_id')}"[:200]
-        existing = await db.alerts.find_one({"id": alert_id}, {"_id": 0, "status": 1})
         doc = {
             "id": alert_id,
             "client_id": client_id,
@@ -1394,15 +1382,8 @@ async def _sync_alerts_for_client(client_id: str, mapping_entries: list[Any]) ->
             "device_type": "backup",
             "last_seen": now_iso,
         }
-        if existing:
-            if existing.get("status") == "resolved":
-                doc["status"] = "active"
-                doc["resolved_at"] = None
-            await db.alerts.update_one({"id": alert_id}, {"$set": doc})
-        else:
-            doc.update({"status": "active", "acknowledged_by": None, "acknowledged_at": None,
-                        "resolved_at": None, "created_at": now_iso})
-            await db.alerts.insert_one(doc)
+        from alert_filter import upsert_recheck_alert
+        await upsert_recheck_alert(db, doc, now_iso)
         synced += 1
     return synced
 
