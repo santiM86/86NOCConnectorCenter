@@ -32,6 +32,7 @@ export default function TvKeysPage() {
   const [created, setCreated] = useState(null);
   const load = useCallback(() => { axios.get(API).then(({ data }) => setKeys(data)).catch(() => toast.error("Errore caricamento chiavi TV")); }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { document.querySelector("[data-testid='tv-keys-page']")?.scrollIntoView({ block: "start" }); }, []);
   const tvUrl = (key) => `${window.location.origin}/tv?key=${key}`;
   const create = async () => {
     try {
