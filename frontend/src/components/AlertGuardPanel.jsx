@@ -24,7 +24,7 @@ const RunRow = ({ r }) => (
   <div className="flex items-center justify-between text-[11px] border-t border-[var(--bg-border)] pt-1" data-testid={`guard-run-${r.id}`}>
     <span className="text-[var(--text-muted)]">{fmt(r.started_at)} · {r.trigger}</span>
     <span className={r.ok ? "text-emerald-400" : "text-red-400"}>
-      {r.ok ? "Telegram arrivato" : `FALLITA: ${r.failed_step} — ${r.error || ""}`}
+      {r.ok ? "Telegram arrivato" : `FALLITA: ${r.failed_step} — ${r.error || ""}${r.email ? (r.email.success ? " · email inviata" : ` · email NON inviata (${r.email.error || "errore"})`) : ""}`}
     </span>
   </div>
 );
@@ -63,6 +63,9 @@ export const AlertGuardPanel = () => {
       <div className="space-y-1" data-testid="guard-heartbeats">
         <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]"><Heartbeat size={12} /> Battiti dei loop</div>
         {(hb?.loops || []).map((l) => <LoopRow key={l.name} loop={l} stale={hb.stale.includes(l.name)} />)}
+        <div className={`text-[11px] ${hb?.email_configured ? "text-emerald-400" : "text-red-400 font-semibold"}`} data-testid="guard-email-status">
+          Email di emergenza: {hb?.email_configured ? "configurata" : "email non configurata (SENDGRID_API_KEY / SENDER_EMAIL)"}
+        </div>
         <div className="text-[11px] text-[var(--text-muted)]" data-testid="guard-external-ping">
           Ping esterno: {hb?.external_ping ? "attivo" : "non configurato (HEALTHCHECK_PING_URL)"}
         </div>

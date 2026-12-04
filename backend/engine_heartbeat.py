@@ -103,4 +103,5 @@ async def status(db) -> dict:
         "stale": await stale_loops(db, now),
         "stale_minutes": STALE_MINUTES,
         "external_ping": bool((os.environ.get("HEALTHCHECK_PING_URL") or "").strip()),
+        "email_configured": bool(os.environ.get("SENDGRID_API_KEY") and os.environ.get("SENDER_EMAIL")),
     }

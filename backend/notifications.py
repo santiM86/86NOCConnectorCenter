@@ -92,15 +92,18 @@ class NotificationService:
         recipients: Optional[List[str]],
         priority: NotificationPriority
     ) -> Dict[str, Any]:
-        """Send email notification via SendGrid."""
-        if not self.sendgrid_api_key:
-            # Mock mode
-            logger.info(f"[MOCK EMAIL] To: {recipients}, Subject: {title}")
-            return {"success": True, "mock": True, "recipients": recipients}
-        
+        """Send email notification via SendGrid. Mai invii finti: senza chiave/mittente/destinatari → fallito."""
+        sender = os.environ.get('SENDER_EMAIL')
+        if not self.sendgrid_api_key or not sender:
+            logger.warning(f"EMAIL NON INVIATA (SENDGRID_API_KEY/SENDER_EMAIL mancanti): {title}")
+            return {"success": False, "error": "email_not_configured", "recipients": recipients}
+        if not recipients:
+            logger.debug(f"EMAIL NON INVIATA (nessun destinatario): {title}")
+            return {"success": False, "error": "no_recipients"}
+        sent, failed = [], []
         try:
-            async with httpx.AsyncClient() as client:
-                for recipient in (recipients or []):
+            async with httpx.AsyncClient(timeout=15) as client:
+                for recipient in recipients:
                     response = await client.post(
                         "https://api.sendgrid.com/v3/mail/send",
                         headers={
@@ -109,15 +112,22 @@ class NotificationService:
                         },
                         json={
                             "personalizations": [{"to": [{"email": recipient}]}],
-                            "from": {"email": os.environ.get('SENDER_EMAIL', 'noc@yourdomain.com')},
+                            "from": {"email": sender},
                             "subject": f"[{priority.value.upper()}] {title}",
                             "content": [{"type": "text/html", "value": self._format_email_html(title, message, priority)}]
                         }
                     )
-                    
-            return {"success": True, "recipients": recipients}
+                    (sent if 200 <= response.status_code < 300 else failed).append(recipient)
+                    if failed and failed[-1] == recipient:
+                        logger.error(f"SendGrid ha rifiutato l'email a {recipient}: HTTP {response.status_code} {response.text[:200]}")
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": str(e), "sent": sent}
+        return {"success": not failed, "sent": sent, "failed": failed}
+
+    async def admin_recipients(self) -> List[str]:
+        """Email degli admin attivi: destinatari degli avvisi di sistema."""
+        return [u["email"] async for u in self.db.users.find(
+            {"role": "admin", "is_active": {"$ne": False}}, {"_id": 0, "email": 1}) if u.get("email")]
     
     def _format_email_html(self, title: str, message: str, priority: NotificationPriority) -> str:
         """Format email as HTML."""

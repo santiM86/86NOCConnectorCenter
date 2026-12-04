@@ -165,6 +165,7 @@ class ConnectorWatchdog:
                                 message=alert_doc["message"],
                                 priority=NotificationPriority.CRITICAL,
                                 alert_id=alert_doc["id"],
+                                recipients=await self.notification_service.admin_recipients(),
                             )
                         except Exception as e:
                             logger.warning(f"Notification send failed: {e}")
@@ -306,6 +307,7 @@ class ConnectorWatchdog:
                                 message=alert_doc["message"],
                                 priority=NotificationPriority.CRITICAL,
                                 alert_id=alert_doc["id"],
+                                recipients=await self.notification_service.admin_recipients(),
                             )
                         except Exception as e:
                             logger.warning(f"Agent notification send failed: {e}")

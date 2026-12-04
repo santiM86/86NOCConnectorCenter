@@ -10032,3 +10032,7 @@ Health null è normale HPE (usa i sottosistemi).
 ## P1.11 step1: consegnato comando mongosh read-only (stati, top30 tipo/gravita/stato, duplicati per client/device/source_type, P1.14 risolti <10min 24h). Ipotesi: KPI conta active+acknowledged; molti resolver filtrano solo status active -> gli acknowledged non si chiudono mai. In attesa output.
 
 ## P0.3 implementato (attesa conferma): notify_alert_telegram usa _resolve_client_config; flush_outbox risolve config per cliente. Test tests/test_telegram_client_override_p03.py 5/5. main 2394d93 ancora contiene backend/backend (191 file).
+
+## P0.3 CONFERMATO. backend/backend: lo toglie utente con PR #557, NON includerla piu. P0.4 in corso, poi "pronto per salvare" (P0.3+P0.4), poi P2.1.
+
+## P0.4 implementato: notifications._send_email niente mock (email_not_configured/no_recipients/failed per HTTP!=2xx), admin_recipients(), connector_watchdog passa destinatari (2 punti), alert_chain_test usa admin_recipients ed esito email reale, status email_configured + pannello rosso. Test tests/test_email_real_p04.py 6/6. PRONTO PER SALVARE P0.3+P0.4 (senza backend/backend). Poi P2.1.
