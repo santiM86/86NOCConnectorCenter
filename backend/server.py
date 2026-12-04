@@ -955,6 +955,22 @@ async def startup_event():
     except Exception as e:
         logger.warning(f"Nonce TTL index warning: {e}")
 
+    # P1.9: i loop in background girano SOLO sul worker leader (lock MongoDB a scadenza)
+    import asyncio as _asyncio
+    import leader_lock
+    global background_leader
+    background_leader = leader_lock.Leader(db, on_elected=_start_background_jobs)
+    _asyncio.create_task(background_leader.run())
+
+
+async def _start_background_jobs():
+    """Loop/scheduler in background: avviati una sola volta, dal worker leader."""
+    try:
+        from routes.external_monitor import start_probe_scheduler
+        await start_probe_scheduler()
+    except Exception as e:
+        logger.error(f"Failed to start WAN probe scheduler: {e}")
+
     try:
         setting = await db.settings.find_one({"key": "redfish_poll_interval"})
         # Default 1 minuto (era 5 min originale, 10 in DB). Per real-time stats
@@ -1469,6 +1485,11 @@ async def startup_event():
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    try:
+        if 'background_leader' in globals() and background_leader:
+            await background_leader.release()
+    except Exception:
+        pass
     redfish_poller.stop_scheduler()
     try:
         if 'connector_watchdog' in globals() and connector_watchdog:

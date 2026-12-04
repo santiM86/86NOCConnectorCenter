@@ -54,6 +54,20 @@ WantedBy=multi-user.target
 - `--timeout 120`: Timeout per richieste lunghe (AI, PDF, probe)
 - `--keep-alive 5`: Mantiene connessioni HTTP aperte 5 secondi
 
+### Loop in background con più worker (leader lock)
+Con `--workers N` ogni worker esegue l'avvio dell'app, ma i loop in background (alert engine, watchdog,
+scheduler Datto/Hornetsecurity/Nebula/OSINT/KPI/igiene, probe WAN, migrazioni one-shot) li avvia **solo il leader**:
+- lock MongoDB `leader_locks` (`_id: "background_jobs"`), lease 90 s rinnovato ogni 30 s (`backend/leader_lock.py`);
+- se il leader si spegne in modo pulito (deploy, `--max-requests`) rilascia il lock e un altro worker subentra entro 30 s;
+- se il leader muore di colpo, un altro worker subentra entro ~2 minuti (scadenza lease + tick);
+- se un leader scopre che il lock è passato a un altro worker esce (codice 3) e Gunicorn lo riavvia come follower.
+
+Verifica (sola lettura): `journalctl -u noc-backend | grep "\[leader\]"` deve mostrare un solo "eletto leader" per avvio, e
+`mongosh "<MONGO_URL>/<DB_NAME>" --quiet --eval 'db.leader_locks.find().toArray()'` (valori da `backend/.env`) il worker attuale.
+
+Attenzione: le connessioni WebSocket degli Agent sono tenute in memoria dal worker che le riceve; con più worker
+un comando verso un Agent funziona solo dal worker a cui l'Agent è collegato.
+
 ---
 
 ## 2. MongoDB Ottimizzato

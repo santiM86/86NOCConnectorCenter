@@ -10010,3 +10010,5 @@ Health null è normale HPE (usa i sottosistemi).
 ## P1.3 in corso (flapping).
 
 ## P1.3 (in attesa conferma): alert_engine recovery_ok_cycles=3, reopen_window_minutes=15; _ok_observation/_vital_recovery_step/_vital_reopen in run_vital_watchdog; telegram_batcher autodelete attende max(autodelete, reopen window). Test tests/test_flapping_p13.py 6/6 (fallisce prima). Fuori scope: connector_offline in routes/connector.py (risoluzione immediata) — chiesto all utente.
+
+## P1.9 (in attesa conferma): leader_lock.py, server.py _start_background_jobs (solo leader), external_monitor startup spostato, shutdown release, PRODUCTION_GUIDE aggiornata. Test tests/test_leader_lock_p19.py 5/5. Nota: main GitHub contiene ancora backend/backend (cancellazione non propagata). Agent REGISTRY in-memory per worker = limite multi-worker.

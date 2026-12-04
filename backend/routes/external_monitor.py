@@ -1241,11 +1241,6 @@ async def run_isp_outage_watch():
 
 # ==================== API ENDPOINTS ====================
 
-@router.on_event("startup")
-async def startup():
-    await start_probe_scheduler()
-
-
 async def _attach_nebula(targets: list) -> list:
     """Arricchisce i target WAN collegati manualmente a un firewall Zyxel Nebula
     con i dati del dispositivo (modello, S/N, stato online, porte, metriche)."""

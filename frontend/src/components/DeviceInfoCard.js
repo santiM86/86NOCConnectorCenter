@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import {
   Desktop, Cpu, HardDrives, Thermometer, Info, MapPin, Package, Shield, Barcode,
   Calendar, Globe, ArrowsClockwise, Warning, CheckCircle, CircleNotch,
-  ChartLineUp, NetworkSlash, PencilSimple, FloppyDisk, X as XIcon, Pulse, Key,
+  ChartLineUp, NetworkSlash, PencilSimple, FloppyDisk, X as XIcon, Pulse, Key, Wrench,
 } from "@phosphor-icons/react";
 import AllMetricsDialog from "@/components/AllMetricsDialog";
 import ConnectivityDialog from "@/components/ConnectivityDialog";
