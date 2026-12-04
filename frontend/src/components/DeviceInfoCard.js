@@ -773,10 +773,10 @@ export default function DeviceInfoCard({ deviceIp, clientId = null, onClose = nu
 
           {/* Status */}
           <Section title="Stato Live" icon={ArrowsClockwise} testid="info-section-status" color="text-emerald-300">
-            <Field label="Stato effettivo" value={st.effective_status ? st.effective_status.toUpperCase() : (st.reachable === true ? "ONLINE" : st.reachable === false ? "OFFLINE" : null)} highlight />
+            <Field label="Stato effettivo" value={st.effective_status ? (st.effective_status === "stale" ? "SENZA DATI" : st.effective_status.toUpperCase()) : (st.reachable === true ? "ONLINE" : st.reachable === false ? "OFFLINE" : null)} highlight />
             {st.live_reason_label && <Field label="Motivo" value={st.live_reason_label} />}
             <Field label="ICMP (ping)" value={st.icmp_reachable === true ? "Risponde" : st.icmp_reachable === false ? "Nessuna risposta" : "n/d"} />
-            <Field label="SNMP" value={st.snmp_reachable === true ? (st.snmp_fresh ? "Risponde (fresco)" : "Risponde (stale)") : st.snmp_reachable === false ? "Nessuna risposta" : "n/d"} />
+            <Field label="SNMP" value={st.snmp_reachable === true ? (st.snmp_fresh ? "Risponde (fresco)" : "Risponde (dato non recente)") : st.snmp_reachable === false ? "Nessuna risposta" : "n/d"} />
             {st.snmp_last_check_at && <Field label="Ultimo check SNMP" value={fmtDateTime(st.snmp_last_check_at)} />}
             <Field label="Conferma stato" value={st.state_type === "soft" || st.degraded ? `SOFT — in verifica (${st.failed_attempts || 0}/${st.max_check_attempts || 5})` : "HARD — confermato"} highlight={st.state_type === "soft" || st.degraded} />
             <div className="flex items-center justify-between py-1.5 border-b border-white/5 last:border-0" data-testid="device-mca-row">

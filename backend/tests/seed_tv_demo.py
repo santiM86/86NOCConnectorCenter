@@ -19,7 +19,7 @@ def iso(**kw):
 
 
 async def clean():
-    for c in ("clients", "managed_devices", "device_poll_status", "alerts", "managed_agents", "wan_probe_results"):
+    for c in ("clients", "managed_devices", "device_poll_status", "alerts", "managed_agents", "wan_probe_results", "wan_targets"):
         key = "id" if c == "clients" else "client_id"
         await db[c].delete_many({key: {"$regex": f"^{P}"}})
 
@@ -45,6 +45,7 @@ async def seed(n):
                                                     "consecutive_failures": 40 if down else 0, "monitor_type": "ping",
                                                     "source": "agent_v4"})
         if kind == 2:
+            await db.wan_targets.insert_one({"id": f"{cid}-wan", "client_id": cid, "label": "Fibra", "enabled": True})
             await db.wan_probe_results.insert_one({"client_id": cid, "target_id": f"{cid}-wan", "label": "Fibra", "public_ip": f"203.0.113.{i}",
                                                    "status": "offline", "checked_at": iso(seconds=30)})
         sev = "critical" if kind == 0 else "high"

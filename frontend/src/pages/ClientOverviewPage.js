@@ -43,7 +43,8 @@ import SafeBoundary from "@/components/SafeBoundary";
 import { useSortableTable, SortableTh } from "@/utils/tableSort";
 import { macroOf, macroLabel, MACRO_DEFS, pickDeviceName } from "@/utils/deviceCategory";
 
-const STATUS_COLOR = { online: "#34C759", offline: "#FF3B30", active: "#FFCC00", degraded: "#FF9500", off: "#8E8E93", unknown: "#555" };
+const STATUS_COLOR = { online: "#34C759", offline: "#FF3B30", stale: "#FF9500", active: "#FFCC00", degraded: "#FF9500", off: "#8E8E93", unknown: "#555" };
+const statusText = (s) => (s === "off" ? "spento" : s === "pending_ip" ? "in attesa IP" : s === "stale" ? "senza dati" : s === "pending" ? "in attesa" : s);
 // v2026-02-28 SAFETY: getter difensivo. Se per qualche motivo STATUS_COLOR
 // non e' in scope (commit intermedio rotto / minifier overzelo), getStatusColor
 // ritorna comunque un fallback grigio invece di lanciare ReferenceError.
@@ -66,6 +67,7 @@ export default function ClientOverviewPage() {
   const [backups, setBackups] = useState([]);
   const [backupSummary, setBackupSummary] = useState({ m365: null, vm: null });
   const [connector, setConnector] = useState(null);
+  const [connOnline, setConnOnline] = useState(null);
   const [iloHealth, setIloHealth] = useState([]);
   // v3.8.41 watchdog: stato lan-scan per banner "Scanner inattivo"
   const [scanHealth, setScanHealth] = useState({ connectors: [], any_stale: false });
@@ -122,7 +124,7 @@ export default function ClientOverviewPage() {
     // Render SUBITO con i dati principali: il resto arriva in PARALLELO (bassa latenza).
     setLoading(false);
     const _get = (url) => axios.get(url, { timeout: 20000 });
-    const [connRes, shRes, diagRes, covRes, printRes, bkpRes, m365Res, vmRes, iloRes] = await Promise.allSettled([
+    const [connRes, shRes, diagRes, covRes, printRes, bkpRes, m365Res, vmRes, iloRes, vitRes] = await Promise.allSettled([
       _get(`${API}/connector/status`),
       _get(`${API}/connectors/scan-health/${clientId}`),
       _get(`${API}/clients/${clientId}/devices/diagnose-offline`),
@@ -132,12 +134,15 @@ export default function ClientOverviewPage() {
       _get(`${API}/clients/${clientId}/backup/hornetsecurity/status`),
       _get(`${API}/clients/${clientId}/backup/vmbackup/status`),
       _get(`${API}/clients/${clientId}/ilo-health`),
+      _get(`${API}/overview/clients/${clientId}/vitals`),
     ]);
     const ok = (r) => (r.status === "fulfilled" ? r.value.data : undefined);
     if (ok(connRes) !== undefined) {
       const connectors = connRes.value.data?.connectors || connRes.value.data || [];
       setConnector((Array.isArray(connectors) ? connectors : []).find(c => c.client_id === clientId) || null);
     }
+    // P1.26: stato sonda = stesso calcolo di Panoramica/TV
+    if (ok(vitRes) !== undefined) setConnOnline(vitRes.value.data?.connector_online ?? null);
     if (ok(shRes) !== undefined) setScanHealth(shRes.value.data || { connectors: [], any_stale: false });
     if (ok(diagRes) !== undefined) setDiagnosis(diagRes.value.data || null);
     if (ok(covRes) !== undefined) setCoverage(covRes.value.data || null);
@@ -218,7 +223,8 @@ export default function ClientOverviewPage() {
   const endpointList = realDevices.filter(d => ENDPOINT_MACROS.includes(macroOf(d)));
   const infraDevices = realDevices.filter(d => !ENDPOINT_MACROS.includes(macroOf(d)));
   const infraOnline = infraDevices.filter(d => d.status === "online").length;
-  const infraOffline = infraDevices.length - infraOnline;
+  const infraOffline = infraDevices.filter(d => d.status === "offline").length;
+  const infraNoData = infraDevices.filter(d => d.status === "stale").length;
   const endpointOnline = endpointList.filter(d => d.status === "online").length;
   // Tab "Stampanti" = unione di /api/printers (con telemetria toner) + managed_devices con
   // device_type=printer. Match per IP — se entrambi presenti i toner della /api/printers
@@ -427,11 +433,11 @@ export default function ClientOverviewPage() {
 
       {/* Quick Stats */}
       <div className="grid grid-cols-2 md:grid-cols-7 gap-2 mb-4">
-        <StatBox label="Dispositivi" value={`${infraOnline}/${infraDevices.length}`} color={infraOffline > 0 ? "#FF9500" : "#34C759"} sub={infraOffline > 0 ? `${infraOffline} offline` : "Infrastruttura OK"} />
+        <StatBox label="Dispositivi" value={`${infraOnline}/${infraDevices.length}`} color={infraOnline < infraDevices.length ? "#FF9500" : "#34C759"} sub={[infraOffline ? `${infraOffline} offline` : null, infraNoData ? `${infraNoData} senza dati` : null].filter(Boolean).join(" · ") || (infraOnline === infraDevices.length ? "Infrastruttura OK" : "")} />
         <StatBox label="Endpoints" value={endpointList.length > 0 ? `${endpointOnline}/${endpointList.length}` : "—"} color={endpointList.length === 0 ? "#555" : "#3B82F6"} sub={endpointList.length > 0 ? "PC / Mobile / IoT" : "nessuno"} />
         <StatBox label="WAN" value={wanTargets.length > 0 ? (wanTargets.every(t => ["online", "filtered", "degraded"].includes(t.result?.status)) ? "OK" : "ALERT") : "N/C"} color={wanTargets.length === 0 ? "#555" : (wanTargets.every(t => ["online", "filtered", "degraded"].includes(t.result?.status)) ? "#34C759" : "#FF3B30")} sub={wanTargets[0]?.result?.ping?.latency_ms ? `${wanTargets[0].result.ping.latency_ms}ms` : ""} />
         <StatBox label="Alert" value={alerts.length} color={criticalAlerts > 0 ? "#FF3B30" : alerts.length > 0 ? "#FF9500" : "#34C759"} sub={criticalAlerts > 0 ? `${criticalAlerts} critici` : "Nessun critico"} />
-        <StatBox label="Connettore" value={connector ? "ONLINE" : "OFFLINE"} color={connector ? "#34C759" : "#FF3B30"} sub={connector?.connector_hostname || ""} />
+        <StatBox label="Connettore" value={connOnline === true ? "ONLINE" : connOnline === false ? "OFFLINE" : "N/D"} color={connOnline === true ? "#34C759" : connOnline === false ? "#FF3B30" : "#6b7280"} sub={connOnline === false ? "nessuna sonda attiva" : (connector?.connector_hostname || "")} data-testid="client-kpi-connector" />
         <StatBox label="Stampanti" value={printers.length > 0 ? `${printers.length}` : "—"} color={printers.some(p => p.toner_low) ? "#FF9500" : "#34C759"} />
         {(() => {
           const m = backupSummary.m365 || {};
@@ -463,10 +469,10 @@ export default function ClientOverviewPage() {
               vmFailed ? `VM:${vmFailed}` : null,
             ].filter(Boolean).join(" · ") || "backup falliti";
           } else if (anyWarn || anyStale) {
-            value = anyWarn ? "WARN" : "STALE"; color = "#FF9500";
+            value = anyWarn ? "WARN" : "SENZA DATI"; color = "#FF9500";
             sub = [
               vmWarn ? `${vmWarn} warn` : null,
-              vmStale ? `${vmStale} stale` : null,
+              vmStale ? `${vmStale} senza dati` : null,
             ].filter(Boolean).join(" · ");
           } else {
             value = "OK"; color = "#34C759";
@@ -474,7 +480,7 @@ export default function ClientOverviewPage() {
             const tot = m365Total + vmTotal + backups.length;
             sub = tot > 0 ? `${okTot}/${tot} protetti` : "tutto ok";
           }
-          return <StatBox label="Backup" value={value} color={color} sub={sub} />;
+          return <StatBox label="Backup" value={value} color={color} sub={sub} data-testid="client-kpi-backup" />;
         })()}
       </div>
 
@@ -492,7 +498,7 @@ export default function ClientOverviewPage() {
 
       {/* Tab Content */}
       <div className="min-h-[400px]">
-        {activeTab === "overview" && <OverviewTab devices={devices} wanTargets={wanTargets} alerts={alerts} connector={connector} printers={printers} backups={backups} firewalls={firewalls} switches={switches} servers={servers} upsList={upsList} nasList={nasList} apList={apList} tvccList={tvccList} printersList={printersList} voipList={voipList} workstationList={workstationList} mobileList={mobileList} iotList={iotList} skipList={skipList} others={others} iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
+        {activeTab === "overview" && <OverviewTab devices={devices} wanTargets={wanTargets} alerts={alerts} connector={connector} connOnline={connOnline} printers={printers} backups={backups} firewalls={firewalls} switches={switches} servers={servers} upsList={upsList} nasList={nasList} apList={apList} tvccList={tvccList} printersList={printersList} voipList={voipList} workstationList={workstationList} mobileList={mobileList} iotList={iotList} skipList={skipList} others={others} iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
         {activeTab === "devices" && <DevicesTab devices={devices} clientId={clientId} onRefresh={fetchAll} onOptimisticUpdate={optimisticUpdateDevice} />}
         {activeTab === "servers" && <ServersTab iloHealth={iloHealth} clientId={clientId} clientName={client.name} onRefresh={fetchAll} />}
         {activeTab === "ilo" && <IloTab iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
@@ -641,7 +647,7 @@ function TriageWizard({ open, onClose, devices, clientId, onDone }) {
   );
 }
 
-function OverviewTab({ devices, wanTargets, alerts, connector, printers, backups, firewalls, switches, servers, upsList, nasList, apList, tvccList, printersList, voipList = [], workstationList = [], mobileList = [], iotList = [], skipList = [], others, iloHealth, clientId: clientIdProp, onRefresh }) {
+function OverviewTab({ devices, wanTargets, alerts, connector, connOnline = null, printers, backups, firewalls, switches, servers, upsList, nasList, apList, tvccList, printersList, voipList = [], workstationList = [], mobileList = [], iotList = [], skipList = [], others, iloHealth, clientId: clientIdProp, onRefresh }) {
   // v2026-02-28 SAFETY: fallback su useParams se il prop non viene passato.
   // Evita ReferenceError "clientId is not defined" in caso di build parziali
   // dove un commit pre-fix dimentica di passare il prop ma usa la variabile
@@ -767,11 +773,12 @@ function OverviewTab({ devices, wanTargets, alerts, connector, printers, backups
         <div className="noc-panel p-4">
           <h3 className="text-[9px] font-bold uppercase tracking-[0.15em] text-cyan-400 mb-2">Connettore</h3>
           {connector ? (
-            <div className="flex items-center gap-3">
-              <div className="w-2.5 h-2.5 rounded-full bg-emerald-400" style={{ boxShadow: "0 0 8px #34C75960" }}></div>
+            <div className="flex items-center gap-3" data-testid="overview-connector-card">
+              <div className={`w-2.5 h-2.5 rounded-full ${connOnline === false ? "bg-red-500" : "bg-emerald-400"}`} style={{ boxShadow: connOnline === false ? "0 0 8px #FF3B3060" : "0 0 8px #34C75960" }}></div>
               <div>
                 <p className="text-xs font-bold text-[var(--text-primary)]">{connector.connector_hostname}</p>
                 <p className="text-[10px] text-[var(--text-muted)]">v{connector.connector_version} — Ultimo contatto: {connector.last_seen ? new Date(connector.last_seen).toLocaleString("it-IT") : "?"}</p>
+                {connOnline === false && <p className="text-[10px] font-bold text-red-400" data-testid="overview-connector-offline">SONDA OFFLINE — nessun agent attivo</p>}
               </div>
             </div>
           ) : (
@@ -1317,7 +1324,7 @@ function IloServerCard({ s, healthColor }) {
             label={storageStale ? "Storage (cache)" : "Storage"}
             value={
               drives.length
-                ? `${okDrives}/${drives.length} drive OK${storageStale ? " · stale" : ""}`
+                ? `${okDrives}/${drives.length} drive OK${storageStale ? " · dato non recente" : ""}`
                 : "Nessun controller"
             }
             color={storageStale ? "#A78BFA" : drivesColor}
@@ -1522,7 +1529,7 @@ function SensorTimelineModal({ device_ip, device_name, sensor, pretty, onClose }
                     <Tooltip
                       contentStyle={{ background: "#0d1117", border: "1px solid rgba(139,92,246,0.5)", borderRadius: 6, fontSize: 12 }}
                       labelStyle={{ color: "#fff" }}
-                      formatter={(v, name, props) => [`${v}${unit}${props.payload.stale ? " (stale)" : ""}`, pretty]}
+                      formatter={(v, name, props) => [`${v}${unit}${props.payload.stale ? " (dato non recente)" : ""}`, pretty]}
                     />
                     {isTemp && (
                       <>
@@ -1869,7 +1876,7 @@ function DeviceGroup({ label, icon: Icon, devices, color, onInfoClick, renderAct
               )}
               {d.vendor && <span className="text-[8px] px-1 rounded bg-[var(--bg-card)] text-[var(--text-muted)] truncate max-w-[120px]" title={d.vendor}>{d.vendor}</span>}
               {d.snmp_community && <span className="text-[8px] px-1 rounded bg-[var(--bg-card)] text-[var(--text-muted)]">{d.snmp_version || "snmp"}: {d.snmp_community}</span>}
-              <span className="ml-auto font-bold text-[8px] uppercase" style={{ color: d.status === "pending_ip" ? "#FFCC00" : sc }}>{d.status === "off" ? "spento" : d.status === "pending_ip" ? "in attesa IP" : d.status}</span>
+              <span className="ml-auto font-bold text-[8px] uppercase" style={{ color: d.status === "pending_ip" ? "#FFCC00" : sc }}>{statusText(d.status)}</span>
               {d.source === "connector" && <span className="text-[7px] px-1 rounded bg-indigo-500/10 text-indigo-400">M</span>}
               {d.source === "connector-master" && <span className="text-[7px] px-1 rounded bg-indigo-500/10 text-indigo-400">M</span>}
               {d.source === "connector-scanner" && <span className="text-[7px] px-1 rounded bg-sky-500/10 text-sky-400">S</span>}
@@ -3237,7 +3244,7 @@ function DevicesTab({ devices, clientId, onRefresh, onOptimisticUpdate }) {
                   <td>
                     <span className="inline-flex items-center gap-1 text-[10px] font-bold" style={{ color: d.status === "pending_ip" ? "#FFCC00" : sc }}>
                       {d.status === "online" || d.status === "active" ? <WifiHigh size={12} /> : <WifiSlash size={12} />}
-                      {d.status === "off" ? "SPENTO" : d.status === "pending_ip" ? "IN ATTESA IP" : d.status?.toUpperCase()}
+                      {statusText(d.status)?.toUpperCase()}
                     </span>
                     {d.status === "off" && (
                       <div className="text-[9px] mt-0.5 text-slate-400" title={`VM spenta a livello hypervisor${d.hyperv_host ? ` (host ${d.hyperv_host})` : ""} — nessun alert di down`}>
@@ -4567,7 +4574,7 @@ function VMBackupPanel({ clientId }) {
                   { k: "success", label: "Success", v: nSuccess, c: "#34C759" },
                   { k: "failed", label: "Failed", v: nFailed, c: "#FF3B30" },
                   { k: "warning", label: "Warning", v: nWarning, c: "#FFB400" },
-                  { k: "stale", label: "Stale >48h", v: nStale, c: "#FF9500" },
+                  { k: "stale", label: "Senza dati >48h", v: nStale, c: "#FF9500" },
                 ].map((s) => (
                   <button key={s.k}
                     onClick={() => { setMode("list"); setView(s.k === "success" ? "all" : s.k === "stale" ? "stale" : "problems"); }}
@@ -4683,7 +4690,7 @@ function VMBackupPanel({ clientId }) {
                 {[
                   { id: "all", label: `Tutte (${total})`, color: "cyan" },
                   { id: "problems", label: `Problemi (${nFailed + nWarning})`, color: "red" },
-                  { id: "stale", label: `Stale (${nStale})`, color: "orange" },
+                  { id: "stale", label: `Senza dati (${nStale})`, color: "orange" },
                 ].map(v => {
                   const active = view === v.id;
                   const cls = v.color === "red"
@@ -5082,9 +5089,9 @@ function HornetsecurityBackupPanel({ clientId, legacyBackups }) {
 }
 
 /* ==================== STAT BOX ==================== */
-function StatBox({ label, value, color, sub }) {
+function StatBox({ label, value, color, sub, "data-testid": tid }) {
   return (
-    <div className="noc-panel p-2.5">
+    <div className="noc-panel p-2.5" data-testid={tid}>
       <p className="text-[8px] text-[var(--text-muted)] uppercase tracking-widest">{label}</p>
       <p className="text-lg font-bold font-mono leading-none mt-1" style={{ color }}>{value}</p>
       {sub && <p className="text-[9px] text-[var(--text-muted)] mt-0.5">{sub}</p>}
@@ -5116,7 +5123,7 @@ function VmSevBadge({ reason }) {
   const map = {
     failed: { c: "#FF3B30", bg: "bg-red-500/15", bd: "border-red-500/40", t: "text-red-300", l: "FAILED" },
     warning: { c: "#FFB400", bg: "bg-amber-500/15", bd: "border-amber-500/40", t: "text-amber-300", l: "WARNING" },
-    stale: { c: "#FF9500", bg: "bg-orange-500/15", bd: "border-orange-500/40", t: "text-orange-300", l: "STALE" },
+    stale: { c: "#FF9500", bg: "bg-orange-500/15", bd: "border-orange-500/40", t: "text-orange-300", l: "SENZA DATI" },
     success: { c: "#34C759", bg: "bg-emerald-500/15", bd: "border-emerald-500/40", t: "text-emerald-300", l: "SUCCESS" },
   };
   const m = map[reason] || { bg: "bg-[var(--bg-hover)]", bd: "border-[var(--bg-border)]", t: "text-[var(--text-muted)]", l: (reason || "—").toUpperCase() };

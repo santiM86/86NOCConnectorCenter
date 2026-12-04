@@ -701,7 +701,7 @@ function VMBackupSettingsSection({ clients }) {
                   <th>VM</th>
                   <th>Hosts</th>
                   <th>Failed</th>
-                  <th>Stale</th>
+                  <th>Senza dati</th>
                   <th>Cliente ARGUS</th>
                   <th>Azioni</th>
                 </tr>
@@ -943,7 +943,7 @@ function HostsPanel({ customerName, hosts, loading, clients, wholeCustomerClient
             <th>Hypervisor</th>
             <th>VM</th>
             <th>Failed</th>
-            <th>Stale</th>
+            <th>Senza dati</th>
             <th>Cliente assegnato</th>
             <th></th>
           </tr>

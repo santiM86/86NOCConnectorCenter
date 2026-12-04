@@ -10,8 +10,7 @@ from datetime import datetime, timezone, timedelta
 from display_name import best_display_name
 from device_type_resolver import best_device_type, is_endpoint_type
 from liveness_resolver import (
-    build_evidence_maps, compute_status, build_clients_without_online_agent,
-    build_blackout_clients,
+    build_clients_without_online_agent, build_blackout_clients,
 )
 
 router = APIRouter(prefix="/api", tags=["overview"])
@@ -72,7 +71,8 @@ async def get_client_vitals(client_id: str, current_user: dict = Depends(get_cur
     offline = sum(1 for v in vl if v.get("status") == "offline")
     off = sum(1 for v in vl if v.get("status") == "off")
     return {"total": len(vl), "online": online, "offline": offline, "off": off,
-            "nodata": len(vl) - online - offline - off, "vitals": vl}
+            "nodata": len(vl) - online - offline - off, "vitals": vl,
+            "connector_online": (c or {}).get("connector_online")}
 
 
 async def overview_data() -> dict:
@@ -122,35 +122,14 @@ async def _compute_clients_overview() -> dict:
 
     # Also include connector-discovered devices (device_poll_status) and manually managed devices (managed_devices)
     # Also need reachable + last_poll to infer status
-    # P1.24: record di poll completi e UNO per (cliente, IP) scelto come motore alert e TV (liveness_resolver)
-    from liveness_resolver import dedup_poll_records
-    poll_devices = dedup_poll_records(await db.device_poll_status.find({}, {"_id": 0}).to_list(None))
-    managed_devices_raw = await db.managed_devices.find(
-        {}, {"_id": 0, "client_id": 1, "ip": 1, "mac": 1, "name": 1, "name_locked": 1, "hostname": 1, "mdns_name": 1, "fingerbank_device_name": 1, "device_type": 1, "device_type_user_locked": 1, "vendor": 1, "model": 1, "sys_descr": 1, "sys_object_id": 1, "mac_is_random": 1, "source": 1, "last_seen_at": 1, "is_vital": 1}
-    ).to_list(10000)
-    # Build maps for dedup merging by (client_id, ip)
+    # P1.25: UN solo calcolo di stato (liveness_resolver.resolve_device_statuses), uguale a lista dispositivi
+    from liveness_resolver import resolve_device_statuses
+    _ds = await resolve_device_statuses(db)
+    poll_devices = list(_ds.poll_by_key.values())
+    managed_by_key = _ds.managed_by_key
+    managed_devices_raw = list(managed_by_key.values())
     seen_device_keys = {(d.get("client_id"), d.get("ip_address")) for d in devices if d.get("ip_address")}
-    managed_by_key = {(m.get("client_id"), m.get("ip")): m for m in managed_devices_raw if m.get("ip")}
-
-    # v4.17.x EVIDENCE-BASED LIVENESS UNIFICATO: stessa logica di /api/devices.
-    # Prima qui filtravamo solo source_connector_mode=scanner ed entro 10 min.
-    # Ora usiamo build_evidence_maps() che include anche agent_v4 ARP e FDB
-    # switch SNMP, con finestra 15 min, allineando esattamente Panoramica
-    # e lista Dispositivi.
-    ip_evidence, mac_evidence = await build_evidence_maps(db, window_minutes=15)
-    # v2026-02-13 CASCADE FIX: identifica i client con TUTTI i connector
-    # offline. I device "offline" per debounce di questi client vengono
-    # marcati "stale" (stato incerto) invece di "offline" (fault confermato).
-    # Mitiga il bug Galvan dove ZITACSRV offline → 36 device "offline" cascade
-    # → card cliente tutta rossa anche se i device probabilmente sono OK.
-    offline_clients = await build_clients_without_online_agent(db)
-    # v2026-blackout: sottoinsieme di offline_clients con ANCHE la WAN giu'
-    # (sonda Center indipendente). Per questi il device diventa OFFLINE (rosso),
-    # non solo "stale": abbiamo la prova indipendente del blackout del sito.
-    blackout_clients = await build_blackout_clients(db, offline_clients)
-    from liveness_resolver import build_positive_evidence
-    pos_ev = await build_positive_evidence(db)
-    poll_by_key = {(p.get("client_id"), p.get("device_ip")): p for p in poll_devices}
+    poll_by_key = _ds.poll_by_key
 
     # Merge poll_devices and managed_devices into the unified list (skip duplicates)
     for pd in poll_devices:
@@ -167,8 +146,7 @@ async def _compute_clients_overview() -> dict:
         dev_type = best_device_type(md, pd, name_hint=display_name)
         # Status centralizzato: identico a /api/devices
         # (evidence override -> debounce -> cascade-stale -> scanner-source -> pending)
-        status, _evidence = compute_status(pd, md, ip_evidence, mac_evidence, offline_clients, blackout_clients)
-        status = pos_ev.apply(status, md or {}, ip)
+        status = _ds.get(cid, ip)
         devices.append({
             "client_id": cid,
             "name": display_name,
@@ -190,8 +168,7 @@ async def _compute_clients_overview() -> dict:
         # Status centralizzato: stessa logica del branch polled
         # (gestisce scanner-source + evidence FDB/ARP cross-VLAN + cascade-stale).
         pd = poll_by_key.get(key)
-        md_status, _ev = compute_status(pd, md, ip_evidence, mac_evidence, offline_clients, blackout_clients)
-        md_status = pos_ev.apply(md_status, md or {}, ip)
+        md_status = _ds.get(cid, ip)
         devices.append({
             "client_id": cid,
             "name": best_display_name(md, pd, ip),
@@ -225,111 +202,9 @@ async def _compute_clients_overview() -> dict:
                 vital_ips_by_client.setdefault(cid, set()).add(ipx)
 
 
-    # Backup status (legacy)
-    backup_data = await db.backup_status.find({}, {"_id": 0, "client_id": 1, "status": 1, "last_success": 1}).to_list(5000)
-
-    # === Hornetsecurity 365 Total Backup aggregato per cliente via mapping ===
-    # Schema mapping: clients.hornetsecurity_tenants = list of str (whole tenant)
-    # oppure dict {tenant, sub_groups: [...]}
-    m365_by_client: dict[str, dict[str, int]] = {}
-    clients_hs_raw = await db.clients.find(
-        {"hornetsecurity_tenants": {"$exists": True, "$ne": []}},
-        {"_id": 0, "id": 1, "hornetsecurity_tenants": 1},
-    ).to_list(500)
-    if clients_hs_raw:
-        m365_workloads = await db.backup_job_status.find(
-            {"source": "hornetsecurity"},
-            {"_id": 0, "tenant": 1, "sub_group": 1, "status": 1},
-        ).to_list(20000)
-        for c in clients_hs_raw:
-            cid = c.get("id")
-            raw = c.get("hornetsecurity_tenants") or []
-            if isinstance(raw, str):
-                raw = [raw]
-            filters = []
-            for it in raw:
-                if isinstance(it, str) and it.strip():
-                    filters.append((it.strip(), None))
-                elif isinstance(it, dict) and (it.get("tenant") or "").strip():
-                    sg = it.get("sub_groups")
-                    if isinstance(sg, list) and sg:
-                        filters.append(((it.get("tenant") or "").strip(), {str(x).lower() for x in sg if x}))
-                    else:
-                        filters.append((it["tenant"].strip(), None))
-            if not filters:
-                continue
-            agg = {"total": 0, "ok": 0, "error": 0}
-            for w in m365_workloads:
-                t = w.get("tenant")
-                sg = w.get("sub_group")
-                for (ft, fsg) in filters:
-                    if ft != t:
-                        continue
-                    if fsg is not None and sg not in fsg:
-                        continue
-                    agg["total"] += 1
-                    st = w.get("status")
-                    if st == "success":
-                        agg["ok"] += 1
-                    elif st == "failed":
-                        agg["error"] += 1
-                    break
-            m365_by_client[cid] = agg
-
-    # === Hornetsecurity VM Backup (Altaro) aggregato per cliente ===
-    vm_by_client: dict[str, dict[str, int]] = {}
-    clients_vm_raw = await db.clients.find(
-        {"hornetsecurity_vm_customers": {"$exists": True, "$ne": []}},
-        {"_id": 0, "id": 1, "hornetsecurity_vm_customers": 1},
-    ).to_list(500)
-    if clients_vm_raw:
-        vm_workloads = await db.vmbackup_jobs.find(
-            {"source": "hornetsecurity-vm"},
-            {"_id": 0, "customer_name": 1, "host_name": 1, "alert_reason": 1, "onsite_status": 1},
-        ).to_list(20000)
-        for c in clients_vm_raw:
-            cid = c.get("id")
-            raw_vm = c.get("hornetsecurity_vm_customers") or []
-            if isinstance(raw_vm, str):
-                raw_vm = [raw_vm]
-            # Filters: str → (customer, None) | dict → (customer, hosts_set|None)
-            vm_filters = []
-            for it in raw_vm:
-                if isinstance(it, str) and it.strip():
-                    vm_filters.append((it.strip(), None))
-                elif isinstance(it, dict) and (it.get("customer") or "").strip():
-                    hs = it.get("hosts")
-                    if isinstance(hs, list) and hs:
-                        vm_filters.append((it["customer"].strip(), {str(h) for h in hs if h}))
-                    else:
-                        vm_filters.append((it["customer"].strip(), None))
-            if not vm_filters:
-                continue
-            agg = {"total": 0, "ok": 0, "error": 0, "warning": 0, "stale": 0}
-            for w in vm_workloads:
-                cn = w.get("customer_name")
-                hn = w.get("host_name") or ""
-                match = False
-                for (fc, fh) in vm_filters:
-                    if fc != cn:
-                        continue
-                    if fh is not None and hn not in fh:
-                        continue
-                    match = True
-                    break
-                if not match:
-                    continue
-                agg["total"] += 1
-                r = w.get("alert_reason")
-                if r == "failed":
-                    agg["error"] += 1
-                elif r == "warning":
-                    agg["warning"] += 1
-                elif r == "stale":
-                    agg["stale"] += 1
-                elif w.get("onsite_status") == "success":
-                    agg["ok"] += 1
-            vm_by_client[cid] = agg
+    # P1.12: backup da backup_aggregation (fonte unica con TV/mobile): ultimo esito per job, job rimossi esclusi
+    from backup_aggregation import build_backup_by_client
+    backup_agg = await build_backup_by_client(db)
 
     # Printer status
     printer_data = await db.printers.find({}, {"_id": 0, "client_id": 1, "toner_levels": 1, "status": 1}).to_list(5000)
@@ -471,36 +346,6 @@ async def _compute_clients_overview() -> dict:
             "type": d.get("device_type", ""),
         })
 
-    backup_by_client = defaultdict(lambda: {"ok": 0, "warning": 0, "error": 0, "total": 0, "stale": 0})
-    for b in backup_data:
-        cid = b.get("client_id")
-        if cid not in backup_by_client:
-            backup_by_client[cid] = {"ok": 0, "warning": 0, "error": 0, "total": 0, "stale": 0}
-        st = b.get("status", "unknown")
-        backup_by_client[cid]["total"] += 1
-        if st in ("ok", "success", "completed"):
-            backup_by_client[cid]["ok"] += 1
-        elif st in ("warning",):
-            backup_by_client[cid]["warning"] += 1
-        else:
-            backup_by_client[cid]["error"] += 1
-
-    # Fondi i contatori Hornetsecurity 365 + VM (se presenti) nei totali per-cliente
-    for cid, m in m365_by_client.items():
-        if cid not in backup_by_client:
-            backup_by_client[cid] = {"ok": 0, "warning": 0, "error": 0, "total": 0, "stale": 0}
-        backup_by_client[cid]["total"] += m.get("total", 0)
-        backup_by_client[cid]["ok"] += m.get("ok", 0)
-        backup_by_client[cid]["error"] += m.get("error", 0)
-    for cid, v in vm_by_client.items():
-        if cid not in backup_by_client:
-            backup_by_client[cid] = {"ok": 0, "warning": 0, "error": 0, "total": 0, "stale": 0}
-        backup_by_client[cid]["total"] += v.get("total", 0)
-        backup_by_client[cid]["ok"] += v.get("ok", 0)
-        backup_by_client[cid]["error"] += v.get("error", 0)
-        backup_by_client[cid]["warning"] += v.get("warning", 0)
-        backup_by_client[cid]["stale"] += v.get("stale", 0)
-
     printer_by_client = defaultdict(lambda: {"total": 0, "low_toner": 0, "ok": 0})
     for p in printer_data:
         cid = p.get("client_id")
@@ -607,12 +452,7 @@ async def _compute_clients_overview() -> dict:
             endpoints_info = endpoints_by_client.get(cid, _empty_counts())
             # Priorità VM Backup (Altaro): se il cliente ha backup VM, la card mostra
             # QUELLI (più importanti); altrimenti ripiega su 365/legacy aggregato.
-            _vm = vm_by_client.get(cid)
-            if _vm and _vm.get("total", 0) > 0:
-                backup_info = {**_vm, "source": "vm"}
-            else:
-                _m = backup_by_client.get(cid, {"ok": 0, "warning": 0, "error": 0, "total": 0, "stale": 0})
-                backup_info = {**_m, "source": "365"} if _m.get("total", 0) > 0 else _m
+            backup_info = backup_agg.get(cid) or {"ok": 0, "warning": 0, "error": 0, "total": 0, "stale": 0}
             printer_info = printer_by_client.get(cid, {"total": 0, "low_toner": 0, "ok": 0})
             wan_tgts = wan_targets_by_client.get(cid, [])
             connector_online = connector_by_client.get(cid)

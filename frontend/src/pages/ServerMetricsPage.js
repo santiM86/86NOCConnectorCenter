@@ -132,7 +132,7 @@ function ServerCard({ a }) {
         <span className={`text-[9px] px-1.5 py-0.5 rounded ${
           a.live ? "bg-emerald-500/10 text-emerald-400" : "bg-zinc-500/10 text-zinc-400"
         }`}>
-          {a.live ? "● LIVE" : a.stale ? "STALE" : "ONLINE"}
+          {a.live ? "● LIVE" : a.stale ? "SENZA DATI" : "ONLINE"}
         </span>
       </div>
 

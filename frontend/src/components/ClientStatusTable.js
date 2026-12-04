@@ -61,7 +61,7 @@ function ClientRow({ c, navigate }) {
           <span className="inline-flex items-center gap-1.5"><Server size={12} className="text-[var(--text-muted)]" />
             {vTot === 0 ? <span className="text-[var(--text-muted)]">—</span>
               : vOff > 0 ? <Pill color="#FF3B30">{vOff} OFFLINE / {vTot}</Pill>
-              : (d.vital_stale || 0) > 0 ? <Pill color="#FF9500">{d.vital_stale} STALE / {vTot}</Pill>
+              : (d.vital_stale || 0) > 0 ? <Pill color="#FF9500">{d.vital_stale} SENZA DATI / {vTot}</Pill>
               : <span className="text-emerald-400 font-mono">{d.vital_online ?? vTot}/{vTot} online</span>}
           </span>
         </Cell>
@@ -75,7 +75,8 @@ function ClientRow({ c, navigate }) {
           <span className="inline-flex items-center gap-1.5"><HardDrive size={12} className="text-[var(--text-muted)]" />
             {!bk.total ? <span className="text-[var(--text-muted)]">—</span>
               : bkBad > 0 ? <Pill color="#FF3B30">{bkBad} KO / {bk.total}</Pill>
-              : (bk.warning || 0) + (bk.stale || 0) > 0 ? <Pill color="#FF9500">{(bk.warning || 0) + (bk.stale || 0)} WARN / {bk.total}</Pill>
+              : (bk.warning || 0) > 0 ? <Pill color="#FF9500">{bk.warning} WARN / {bk.total}</Pill>
+              : (bk.stale || 0) > 0 ? <Pill color="#FF9500">{bk.stale} SENZA DATI / {bk.total}</Pill>
               : <span className="text-emerald-400 font-mono">{bk.ok}/{bk.total} ok</span>}
           </span>
         </Cell>

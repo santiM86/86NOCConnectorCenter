@@ -448,6 +448,25 @@ def compute_status(
 # Windows/VM che bloccano ICMP: pallino verde in scheda cliente ma "giù" in TV).
 # ---------------------------------------------------------------------------
 _HV_OFF_STATES = {"Off", "Saved", "Paused"}
+DATTO_FRESH_MIN = 30
+
+
+def datto_fresh(ls, now: Optional[datetime] = None) -> bool:
+    """Datto lastSeen (epoch s/ms o ISO) entro DATTO_FRESH_MIN. Assente = fresco; illeggibile = NON fresco."""
+    if ls in (None, ""):
+        return True
+    try:
+        if isinstance(ls, (int, float)):
+            ts = float(ls)
+            dt = datetime.fromtimestamp(ts / 1000.0 if ts > 1e11 else ts, tz=timezone.utc)
+        else:
+            dt = datetime.fromisoformat(str(ls).replace("Z", "+00:00"))
+            if not dt.tzinfo:
+                dt = dt.replace(tzinfo=timezone.utc)
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("liveness_resolver.datto_fresh", _se)
+        return False
+    return ((now or datetime.now(timezone.utc)) - dt) < timedelta(minutes=DATTO_FRESH_MIN)
 
 
 def _short_name(s) -> str:
@@ -500,13 +519,8 @@ async def build_positive_evidence(db) -> PositiveEvidence:
             {"online": True},
             {"_id": 0, "client_id": 1, "uid": 1, "ip": 1, "ip_list": 1, "mac": 1, "mac_list": 1, "datto_last_seen": 1},
         ):
-            ls = dd.get("datto_last_seen")
-            if ls:
-                try:
-                    if now - datetime.fromisoformat(str(ls).replace("Z", "+00:00")) >= timedelta(minutes=30):
-                        continue
-                except Exception as _se:  # noqa: BLE001
-                    silent_errors.note("liveness_resolver.build_positive_evidence", _se)
+            if not datto_fresh(dd.get("datto_last_seen"), now):
+                continue
             cid = dd.get("client_id")
             if dd.get("uid"):
                 ev.datto_uid.add((cid, dd["uid"]))
@@ -535,3 +549,38 @@ async def build_positive_evidence(db) -> PositiveEvidence:
     except Exception as _se:  # noqa: BLE001
         silent_errors.note("liveness_resolver.build_positive_evidence", _se)
     return ev
+
+
+class DeviceStatuses:
+    """Stato per (client_id, ip): UN solo calcolo per Panoramica, TV, Salute Vitali e lista dispositivi (P1.25)."""
+
+    def __init__(self, by_key: dict, offline_clients: set, blackout_clients: set,
+                 poll_by_key: dict, managed_by_key: dict) -> None:
+        self.by_key = by_key
+        self.offline_clients = offline_clients
+        self.blackout_clients = blackout_clients
+        self.poll_by_key = poll_by_key
+        self.managed_by_key = managed_by_key
+
+    def get(self, cid, ip):
+        return self.by_key.get((cid, ip))
+
+
+async def resolve_device_statuses(db, client_id: Optional[str] = None) -> DeviceStatuses:
+    q = {"client_id": client_id} if client_id else {}
+    polls = dedup_poll_records(await db.device_poll_status.find(q, {"_id": 0}).to_list(None))
+    managed = await db.managed_devices.find(q, {"_id": 0}).to_list(None)
+    poll_by_key = {(p.get("client_id"), p.get("device_ip")): p for p in polls if p.get("device_ip")}
+    managed_by_key = {(m.get("client_id"), m.get("ip")): m for m in managed if m.get("ip")}
+    ip_ev, mac_ev = await build_evidence_maps(db, window_minutes=15)
+    off = await build_clients_without_online_agent(db)
+    bo = await build_blackout_clients(db, off)
+    pos = await build_positive_evidence(db)
+    by_key = {}
+    for key in list(poll_by_key) + list(managed_by_key):
+        if key in by_key or not key[0]:
+            continue
+        md = managed_by_key.get(key) or {}
+        st, _ = compute_status(poll_by_key.get(key), md, ip_ev, mac_ev, off, bo)
+        by_key[key] = pos.apply(st, md, key[1])
+    return DeviceStatuses(by_key, off, bo, poll_by_key, managed_by_key)

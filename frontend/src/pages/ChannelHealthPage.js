@@ -6,7 +6,7 @@ import { Heartbeat, Shield, WifiHigh, WifiSlash, CheckCircle, XCircle, Warning, 
 const STATUS_COLORS = {
   ok: { bg: "bg-emerald-500/15", border: "border-emerald-500/40", text: "text-emerald-400", label: "OK" },
   degraded: { bg: "bg-amber-500/15", border: "border-amber-500/40", text: "text-amber-400", label: "DEGRADED" },
-  stale: { bg: "bg-amber-500/15", border: "border-amber-500/40", text: "text-amber-400", label: "STALE" },
+  stale: { bg: "bg-amber-500/15", border: "border-amber-500/40", text: "text-amber-400", label: "SENZA DATI" },
   down: { bg: "bg-rose-500/15", border: "border-rose-500/40", text: "text-rose-400", label: "DOWN" },
   disabled: { bg: "bg-white/5", border: "border-white/10", text: "text-white/40", label: "N/A" },
   unknown: { bg: "bg-white/5", border: "border-white/10", text: "text-white/50", label: "?" },

@@ -48,7 +48,7 @@ class TvKeyCreate(BaseModel):
 
 
 def _admin(current_user: dict) -> None:
-    if current_user.get("role") != "admin":
+    if current_user.get("role") not in ("admin", "superadmin"):
         raise HTTPException(status_code=403, detail="Solo admin")
 
 
@@ -736,6 +736,9 @@ async def _compute_tv_dashboard():
     wan_diagnoses = _warn_big("wan_client_diagnosis", await db.wan_client_diagnosis.find({}, {"_id": 0}).to_list(None))
     wan_diag_map = {d["client_id"]: d for d in wan_diagnoses}
     wan_results = _warn_big("wan_probe_results", await db.wan_probe_results.find({}, {"_id": 0}).to_list(None))
+    # P1.26: come la Panoramica, solo target WAN esistenti e attivi (niente "SEDE OFFLINE" da target cancellati)
+    _wan_on = {t["id"] async for t in db.wan_targets.find({"enabled": True}, {"_id": 0, "id": 1}) if t.get("id")}
+    wan_results = [w for w in wan_results if w.get("target_id") in _wan_on]
     wan_by_client = {}
     for wr in wan_results:
         cid = wr.get("client_id", "")
