@@ -638,6 +638,8 @@ async def startup_event():
         await ensure_connectivity_idx()
         import silent_errors as _silent_errors
         await _silent_errors.ensure_indexes(db)
+        import backup_aggregation as _bk_agg
+        await _bk_agg.ensure_indexes(db)
 
         await db.network_changes.create_index([("client_id", 1), ("timestamp", -1)])
 

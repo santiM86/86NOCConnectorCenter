@@ -15,9 +15,9 @@ export const cleanName = (name, ip) => (!name || /^hardware manufacturer\//i.tes
 /* Righe problema di un cliente, ordinate per gravità */
 export function issueRows(c) {
   const rows = [];
-  const add = (lvl, icon, text, when) => rows.push({ lvl, icon, text, when });
+  const add = (lvl, icon, text, when, short) => rows.push({ lvl, icon, text, when, short });
   (c.vital_down || []).forEach(v => add("crit", "down", `GIÙ · ${cleanName(v.name, v.ip)}`, since(v.down_since)));
-  (c.wan_targets || []).filter(w => w.status === "offline").forEach(w => add("crit", "wan", `SEDE OFFLINE · ${w.label || w.public_ip || "WAN"}`, ""));
+  (c.wan_targets || []).filter(w => w.status === "offline").forEach(w => add("crit", "wan", `SEDE OFFLINE · ${w.label || w.public_ip || "WAN"}`, "", `SEDE GIÙ · ${w.label || w.public_ip || "WAN"}`));
   const alerts = (c.alerts || []).filter(a => !isInfoAlert(a));
   alerts.filter(a => a.severity === "critical").forEach(a => add("crit", "alert", `${a.title}${a.device_name ? " · " + cleanName(a.device_name, a.device_ip) : ""}`, since(a.time_ago)));
   (c.vital_nodata || []).forEach(v => add("nodata", "nodata", `SENZA DATI · ${cleanName(v.name, v.ip)}`, since(v.since)));
@@ -83,7 +83,7 @@ export function TvProblemCard({ c, maxRows = 4, compact = false }) {
         {shown.map((r, k) => (
           <div key={k} className={`tvb-row ${r.lvl}`} data-testid={`tv-row-${r.lvl}`}>
             <span className="tvb-row-ico">{(() => { const I = ICONS[r.icon]; return <I weight="fill" />; })()}</span>
-            <span className="tvb-row-txt">{r.text}</span>
+            <span className="tvb-row-txt">{compact && r.short ? r.short : r.text}</span>
             {!compact && r.when && <span className="tvb-row-when">{r.when}</span>}
           </div>
         ))}

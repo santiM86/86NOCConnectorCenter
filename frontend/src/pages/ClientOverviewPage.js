@@ -67,6 +67,7 @@ export default function ClientOverviewPage() {
   const [backups, setBackups] = useState([]);
   const [backupSummary, setBackupSummary] = useState({ m365: null, vm: null });
   const [connector, setConnector] = useState(null);
+  const [connOnline, setConnOnline] = useState(null);
   const [iloHealth, setIloHealth] = useState([]);
   // v3.8.41 watchdog: stato lan-scan per banner "Scanner inattivo"
   const [scanHealth, setScanHealth] = useState({ connectors: [], any_stale: false });
@@ -123,7 +124,7 @@ export default function ClientOverviewPage() {
     // Render SUBITO con i dati principali: il resto arriva in PARALLELO (bassa latenza).
     setLoading(false);
     const _get = (url) => axios.get(url, { timeout: 20000 });
-    const [connRes, shRes, diagRes, covRes, printRes, bkpRes, m365Res, vmRes, iloRes] = await Promise.allSettled([
+    const [connRes, shRes, diagRes, covRes, printRes, bkpRes, m365Res, vmRes, iloRes, vitRes] = await Promise.allSettled([
       _get(`${API}/connector/status`),
       _get(`${API}/connectors/scan-health/${clientId}`),
       _get(`${API}/clients/${clientId}/devices/diagnose-offline`),
@@ -133,12 +134,15 @@ export default function ClientOverviewPage() {
       _get(`${API}/clients/${clientId}/backup/hornetsecurity/status`),
       _get(`${API}/clients/${clientId}/backup/vmbackup/status`),
       _get(`${API}/clients/${clientId}/ilo-health`),
+      _get(`${API}/overview/clients/${clientId}/vitals`),
     ]);
     const ok = (r) => (r.status === "fulfilled" ? r.value.data : undefined);
     if (ok(connRes) !== undefined) {
       const connectors = connRes.value.data?.connectors || connRes.value.data || [];
       setConnector((Array.isArray(connectors) ? connectors : []).find(c => c.client_id === clientId) || null);
     }
+    // P1.26: stato sonda = stesso calcolo di Panoramica/TV
+    if (ok(vitRes) !== undefined) setConnOnline(vitRes.value.data?.connector_online ?? null);
     if (ok(shRes) !== undefined) setScanHealth(shRes.value.data || { connectors: [], any_stale: false });
     if (ok(diagRes) !== undefined) setDiagnosis(diagRes.value.data || null);
     if (ok(covRes) !== undefined) setCoverage(covRes.value.data || null);
@@ -433,7 +437,7 @@ export default function ClientOverviewPage() {
         <StatBox label="Endpoints" value={endpointList.length > 0 ? `${endpointOnline}/${endpointList.length}` : "—"} color={endpointList.length === 0 ? "#555" : "#3B82F6"} sub={endpointList.length > 0 ? "PC / Mobile / IoT" : "nessuno"} />
         <StatBox label="WAN" value={wanTargets.length > 0 ? (wanTargets.every(t => ["online", "filtered", "degraded"].includes(t.result?.status)) ? "OK" : "ALERT") : "N/C"} color={wanTargets.length === 0 ? "#555" : (wanTargets.every(t => ["online", "filtered", "degraded"].includes(t.result?.status)) ? "#34C759" : "#FF3B30")} sub={wanTargets[0]?.result?.ping?.latency_ms ? `${wanTargets[0].result.ping.latency_ms}ms` : ""} />
         <StatBox label="Alert" value={alerts.length} color={criticalAlerts > 0 ? "#FF3B30" : alerts.length > 0 ? "#FF9500" : "#34C759"} sub={criticalAlerts > 0 ? `${criticalAlerts} critici` : "Nessun critico"} />
-        <StatBox label="Connettore" value={connector ? "ONLINE" : "OFFLINE"} color={connector ? "#34C759" : "#FF3B30"} sub={connector?.connector_hostname || ""} />
+        <StatBox label="Connettore" value={connOnline === true ? "ONLINE" : connOnline === false ? "OFFLINE" : "N/D"} color={connOnline === true ? "#34C759" : connOnline === false ? "#FF3B30" : "#6b7280"} sub={connOnline === false ? "nessuna sonda attiva" : (connector?.connector_hostname || "")} data-testid="client-kpi-connector" />
         <StatBox label="Stampanti" value={printers.length > 0 ? `${printers.length}` : "—"} color={printers.some(p => p.toner_low) ? "#FF9500" : "#34C759"} />
         {(() => {
           const m = backupSummary.m365 || {};
@@ -494,7 +498,7 @@ export default function ClientOverviewPage() {
 
       {/* Tab Content */}
       <div className="min-h-[400px]">
-        {activeTab === "overview" && <OverviewTab devices={devices} wanTargets={wanTargets} alerts={alerts} connector={connector} printers={printers} backups={backups} firewalls={firewalls} switches={switches} servers={servers} upsList={upsList} nasList={nasList} apList={apList} tvccList={tvccList} printersList={printersList} voipList={voipList} workstationList={workstationList} mobileList={mobileList} iotList={iotList} skipList={skipList} others={others} iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
+        {activeTab === "overview" && <OverviewTab devices={devices} wanTargets={wanTargets} alerts={alerts} connector={connector} connOnline={connOnline} printers={printers} backups={backups} firewalls={firewalls} switches={switches} servers={servers} upsList={upsList} nasList={nasList} apList={apList} tvccList={tvccList} printersList={printersList} voipList={voipList} workstationList={workstationList} mobileList={mobileList} iotList={iotList} skipList={skipList} others={others} iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
         {activeTab === "devices" && <DevicesTab devices={devices} clientId={clientId} onRefresh={fetchAll} onOptimisticUpdate={optimisticUpdateDevice} />}
         {activeTab === "servers" && <ServersTab iloHealth={iloHealth} clientId={clientId} clientName={client.name} onRefresh={fetchAll} />}
         {activeTab === "ilo" && <IloTab iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
@@ -643,7 +647,7 @@ function TriageWizard({ open, onClose, devices, clientId, onDone }) {
   );
 }
 
-function OverviewTab({ devices, wanTargets, alerts, connector, printers, backups, firewalls, switches, servers, upsList, nasList, apList, tvccList, printersList, voipList = [], workstationList = [], mobileList = [], iotList = [], skipList = [], others, iloHealth, clientId: clientIdProp, onRefresh }) {
+function OverviewTab({ devices, wanTargets, alerts, connector, connOnline = null, printers, backups, firewalls, switches, servers, upsList, nasList, apList, tvccList, printersList, voipList = [], workstationList = [], mobileList = [], iotList = [], skipList = [], others, iloHealth, clientId: clientIdProp, onRefresh }) {
   // v2026-02-28 SAFETY: fallback su useParams se il prop non viene passato.
   // Evita ReferenceError "clientId is not defined" in caso di build parziali
   // dove un commit pre-fix dimentica di passare il prop ma usa la variabile
@@ -769,11 +773,12 @@ function OverviewTab({ devices, wanTargets, alerts, connector, printers, backups
         <div className="noc-panel p-4">
           <h3 className="text-[9px] font-bold uppercase tracking-[0.15em] text-cyan-400 mb-2">Connettore</h3>
           {connector ? (
-            <div className="flex items-center gap-3">
-              <div className="w-2.5 h-2.5 rounded-full bg-emerald-400" style={{ boxShadow: "0 0 8px #34C75960" }}></div>
+            <div className="flex items-center gap-3" data-testid="overview-connector-card">
+              <div className={`w-2.5 h-2.5 rounded-full ${connOnline === false ? "bg-red-500" : "bg-emerald-400"}`} style={{ boxShadow: connOnline === false ? "0 0 8px #FF3B3060" : "0 0 8px #34C75960" }}></div>
               <div>
                 <p className="text-xs font-bold text-[var(--text-primary)]">{connector.connector_hostname}</p>
                 <p className="text-[10px] text-[var(--text-muted)]">v{connector.connector_version} — Ultimo contatto: {connector.last_seen ? new Date(connector.last_seen).toLocaleString("it-IT") : "?"}</p>
+                {connOnline === false && <p className="text-[10px] font-bold text-red-400" data-testid="overview-connector-offline">SONDA OFFLINE — nessun agent attivo</p>}
               </div>
             </div>
           ) : (
@@ -5084,9 +5089,9 @@ function HornetsecurityBackupPanel({ clientId, legacyBackups }) {
 }
 
 /* ==================== STAT BOX ==================== */
-function StatBox({ label, value, color, sub }) {
+function StatBox({ label, value, color, sub, "data-testid": tid }) {
   return (
-    <div className="noc-panel p-2.5">
+    <div className="noc-panel p-2.5" data-testid={tid}>
       <p className="text-[8px] text-[var(--text-muted)] uppercase tracking-widest">{label}</p>
       <p className="text-lg font-bold font-mono leading-none mt-1" style={{ color }}>{value}</p>
       {sub && <p className="text-[9px] text-[var(--text-muted)] mt-0.5">{sub}</p>}

@@ -15,6 +15,63 @@ Backup mappato).
 from __future__ import annotations
 
 
+from datetime import datetime, timedelta
+
+# P1.12: un job conta solo se presente nell'ultimo poll del suo tenant/customer (margine per poll lunghi)
+POLL_WINDOW = timedelta(minutes=30)
+_INACTIVE_365 = {"excluded", "not_applicable"}
+
+
+def _cutoff(max_iso: str) -> str:
+    try:
+        return (datetime.fromisoformat(str(max_iso)) - POLL_WINDOW).isoformat()
+    except (TypeError, ValueError):
+        return ""
+
+
+async def current_m365_workloads(db) -> list:
+    """Ultimo stato per workload 365, solo quelli ancora nel report e non esclusi/non applicabili."""
+    docs = await db.backup_job_status.find(
+        {"source": "hornetsecurity"},
+        {"_id": 0, "tenant": 1, "workload_id": 1, "sub_group": 1, "status": 1, "captured_at": 1},
+    ).to_list(None)
+    tmax: dict = {}
+    for d in docs:
+        t, at = d.get("tenant"), str(d.get("captured_at") or "")
+        if at > tmax.get(t, ""):
+            tmax[t] = at
+    cut = {t: _cutoff(m) for t, m in tmax.items()}
+    return [d for d in docs if str(d.get("captured_at") or "") >= cut.get(d.get("tenant"), "")
+            and d.get("status") not in _INACTIVE_365]
+
+
+async def current_vm_jobs(db, customers) -> list:
+    """Ultimo esito per VM (customer, host, nome): il vm_id del report cambia a ogni poll.
+    Le VM non piu' presenti nell'ultimo poll del customer (eliminate/disattivate) non contano."""
+    out = []
+    for cn in sorted(customers):
+        last = await db.vmbackup_jobs.find_one(
+            {"source": "hornetsecurity-vm", "customer_name": cn}, {"_id": 0, "captured_at": 1},
+            sort=[("captured_at", -1)])
+        if not last:
+            continue
+        latest: dict = {}
+        async for w in db.vmbackup_jobs.find(
+                {"source": "hornetsecurity-vm", "customer_name": cn,
+                 "captured_at": {"$gte": _cutoff(last.get("captured_at"))}},
+                {"_id": 0, "customer_name": 1, "host_name": 1, "vm_name": 1, "alert_reason": 1, "onsite_status": 1,
+                 "captured_at": 1}):
+            k = (w.get("host_name") or "", w.get("vm_name") or "")
+            if str(w.get("captured_at") or "") >= str((latest.get(k) or {}).get("captured_at") or ""):
+                latest[k] = w
+        out.extend(latest.values())
+    return out
+
+
+async def ensure_indexes(db) -> None:
+    await db.vmbackup_jobs.create_index([("source", 1), ("customer_name", 1), ("captured_at", -1)])
+
+
 def _empty() -> dict:
     return {"total": 0, "ok": 0, "warning": 0, "error": 0, "missing": 0, "stale": 0}
 
@@ -51,10 +108,7 @@ async def build_backup_by_client(db) -> dict[str, dict]:
         {"_id": 0, "id": 1, "hornetsecurity_tenants": 1},
     ).to_list(500)
     if clients_hs_raw:
-        m365_workloads = await db.backup_job_status.find(
-            {"source": "hornetsecurity"},
-            {"_id": 0, "tenant": 1, "sub_group": 1, "status": 1},
-        ).to_list(20000)
+        m365_workloads = await current_m365_workloads(db)
         for c in clients_hs_raw:
             cid = c.get("id")
             raw = c.get("hornetsecurity_tenants") or []
@@ -95,10 +149,14 @@ async def build_backup_by_client(db) -> dict[str, dict]:
         {"_id": 0, "id": 1, "hornetsecurity_vm_customers": 1},
     ).to_list(500)
     if clients_vm_raw:
-        vm_workloads = await db.vmbackup_jobs.find(
-            {"source": "hornetsecurity-vm"},
-            {"_id": 0, "customer_name": 1, "host_name": 1, "alert_reason": 1, "onsite_status": 1},
-        ).to_list(20000)
+        customers = set()
+        for c in clients_vm_raw:
+            raw_vm = c.get("hornetsecurity_vm_customers") or []
+            for it in ([raw_vm] if isinstance(raw_vm, str) else raw_vm):
+                name = it if isinstance(it, str) else (it or {}).get("customer") if isinstance(it, dict) else None
+                if name and name.strip():
+                    customers.add(name.strip())
+        vm_workloads = await current_vm_jobs(db, customers)
         for c in clients_vm_raw:
             cid = c.get("id")
             raw_vm = c.get("hornetsecurity_vm_customers") or []

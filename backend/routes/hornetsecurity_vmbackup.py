@@ -472,7 +472,7 @@ async def get_vm_status(client_id: str, current_user: dict = Depends(get_current
     # DB tenendo l'ultimo snapshot per (customer, host, vm_name).
     pipeline = [
         {"$match": _build_vm_mongo_filter(filters)},
-        {"$sort": {"onsite_time": -1}},
+        {"$sort": {"captured_at": -1}},
         {"$group": {
             "_id": {"c": "$customer_name", "h": "$host_name", "v": "$vm_name"},
             "doc": {"$first": "$$ROOT"},
@@ -483,6 +483,11 @@ async def get_vm_status(client_id: str, current_user: dict = Depends(get_current
         {"$limit": 5000},
     ]
     items = await db.vmbackup_jobs.aggregate(pipeline, allowDiskUse=True).to_list(5000)
+    # P1.12: come Panoramica/TV, solo VM presenti nell'ultimo poll del customer (eliminate escluse)
+    from backup_aggregation import current_vm_jobs
+    keep = {(w.get("customer_name"), w.get("host_name") or "", w.get("vm_name") or "")
+            for w in await current_vm_jobs(db, customers)}
+    items = [it for it in items if (it.get("customer_name"), it.get("host_name") or "", it.get("vm_name") or "") in keep]
     by_host: dict[str, int] = {}
     by_status: dict[str, int] = {}
     failed = warning = stale = 0
