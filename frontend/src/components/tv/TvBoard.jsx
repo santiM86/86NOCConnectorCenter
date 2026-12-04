@@ -71,9 +71,11 @@ export function TvNumbers({ g }) {
   );
 }
 
-export function TvProblemCard({ c, maxRows = 4 }) {
+export function TvProblemCard({ c, maxRows = 4, compact = false }) {
   const { rows, lvl } = c._p;
   const shown = rows.slice(0, maxRows);
+  const more = rows.length - shown.length;
+  const foot = compact ? [rows[0]?.when, more > 0 ? `+${more} altri` : ""].filter(Boolean).join(" · ") : (more > 0 ? `+${more} altri` : "");
   return (
     <div className={`tvb-card ${lvl}`} data-testid="tv-client-card">
       <div className="tvb-card-name" data-testid="tv-client-name">{c.name}</div>
@@ -82,11 +84,11 @@ export function TvProblemCard({ c, maxRows = 4 }) {
           <div key={k} className={`tvb-row ${r.lvl}`} data-testid={`tv-row-${r.lvl}`}>
             <span className="tvb-row-ico">{(() => { const I = ICONS[r.icon]; return <I weight="fill" />; })()}</span>
             <span className="tvb-row-txt">{r.text}</span>
-            {r.when && <span className="tvb-row-when">{r.when}</span>}
+            {!compact && r.when && <span className="tvb-row-when">{r.when}</span>}
           </div>
         ))}
       </div>
-      {rows.length > maxRows && <div className="tvb-more" data-testid="tv-card-more">+{rows.length - maxRows} altri</div>}
+      {foot && <div className="tvb-more" data-testid="tv-card-more">{foot}</div>}
     </div>
   );
 }
@@ -142,7 +144,7 @@ export function TvBoard({ problems, page, okClients, total, info }) {
           <div className={`tvb-grid${L.dense ? " compact" : ""}`} data-testid="tv-client-grid"
             style={{ gridTemplateColumns: `repeat(${L.cols}, minmax(0, 1fr))`, "--s": L.s,
                      gridTemplateRows: L.dense ? `repeat(${Math.ceil((problems.length > PAGE_SIZE ? PAGE_SIZE : page.length) / L.cols)}, minmax(0, 1fr))` : undefined }}>
-            {page.map(c => <TvProblemCard key={c.id} c={c} maxRows={L.rows} />)}
+            {page.map(c => <TvProblemCard key={c.id} c={c} maxRows={L.rows} compact={L.dense} />)}
           </div>
         )}
       </section>

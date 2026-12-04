@@ -623,7 +623,7 @@ async def _compute_tv_dashboard():
         _vl = _ov_vitals.get(cid, [])
         vital_down, vital_nodata = [], []
         for v in _vl:
-            if v.get("status") == "online":
+            if v.get("status") in ("online", "off"):  # "off" = VM spenta intenzionalmente: non e' un problema
                 continue
             _ip = v.get("ip", "")
             _last = _last_data(_ip)
