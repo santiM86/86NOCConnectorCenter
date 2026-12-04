@@ -10,9 +10,13 @@ const fmt = (v) => (v ? new Date(v).toLocaleString("it-IT") : "mai");
 const LoopRow = ({ loop, stale }) => (
   <div className="flex items-center justify-between text-[12px]" data-testid={`guard-loop-${loop.name}`}>
     <span className="text-[var(--text-secondary)]">{loop.label}</span>
-    <span className={stale ? "text-red-400 font-semibold" : "text-emerald-400"}>
-      {stale ? "FERMO" : "OK"} · {fmt(loop.at)}
-    </span>
+    {!loop.at && !stale ? (
+      <span className="text-[var(--text-muted)]">n/d (nessun Agent attivo)</span>
+    ) : (
+      <span className={stale ? "text-red-400 font-semibold" : "text-emerald-400"}>
+        {stale ? "FERMO" : "OK"} · {fmt(loop.at)}
+      </span>
+    )}
   </div>
 );
 
