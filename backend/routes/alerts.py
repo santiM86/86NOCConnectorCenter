@@ -1,4 +1,5 @@
 import re
+import silent_errors
 """Alert CRUD and trends routes."""
 from fastapi import APIRouter, Depends, HTTPException
 from typing import List, Optional
@@ -83,14 +84,14 @@ async def create_alert(alert: AlertCreate, current_user: dict = Depends(get_curr
     try:
         import webpush as _wp
         await _wp.notify_new_alert(db, alert_doc)
-    except Exception:
-        pass
+    except Exception as _se:
+        silent_errors.note("routes.alerts.create_alert", _se)
     # Remediation evaluator (auto-propose fix based on rules)
     try:
         from routes.remediation import evaluate_alert_for_remediation as _evr
         await _evr(alert_doc)
-    except Exception:
-        pass
+    except Exception as _se:
+        silent_errors.note("routes.alerts.create_alert", _se)
     correlation_id = await correlation_manager.correlate_alerts(alert_doc)
     if correlation_id:
         alert_doc["correlation_group_id"] = correlation_id
@@ -362,8 +363,8 @@ async def clear_all_alerts(
             "client_id": client_id,
             "deleted": result.deleted_count,
         })
-    except Exception:
-        pass
+    except Exception as _se:
+        silent_errors.note("routes.alerts.clear_all_alerts", _se)
 
     return {
         "deleted": result.deleted_count,

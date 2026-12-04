@@ -352,7 +352,7 @@ from routes.notification_config import router as notification_config_router
 from routes.printers import router as printers_router
 from routes.printer_discovery import router as printer_discovery_router
 from routes.printer_advanced import router as printer_advanced_router
-from routes.tv_dashboard import router as tv_dashboard_router
+from routes.tv_dashboard import router as tv_dashboard_router, admin_router as tv_keys_router
 from routes.vulnerability import router as vulnerability_router
 from routes.advanced_features import router as advanced_features_router
 from routes.backup import router as backup_router
@@ -432,6 +432,7 @@ app.include_router(printer_advanced_router)  # DEVE essere registrato PRIMA di p
 app.include_router(printers_router)
 app.include_router(printer_discovery_router)
 app.include_router(tv_dashboard_router)
+app.include_router(tv_keys_router)
 app.include_router(vulnerability_router)
 app.include_router(advanced_features_router)
 app.include_router(backup_router)
@@ -635,6 +636,8 @@ async def startup_event():
             logger.warning(f"seclog indexes: {_e_sl}")
         await ensure_arp_idx()
         await ensure_connectivity_idx()
+        import silent_errors as _silent_errors
+        await _silent_errors.ensure_indexes(db)
 
         await db.network_changes.create_index([("client_id", 1), ("timestamp", -1)])
 

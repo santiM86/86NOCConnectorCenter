@@ -10030,3 +10030,29 @@ Health null è normale HPE (usa i sottosistemi).
 ## P1.11 in corso.
 
 ## P1.11 step1: consegnato comando mongosh read-only (stati, top30 tipo/gravita/stato, duplicati per client/device/source_type, P1.14 risolti <10min 24h). Ipotesi: KPI conta active+acknowledged; molti resolver filtrano solo status active -> gli acknowledged non si chiudono mai. In attesa output.
+
+## P0.3 implementato (attesa conferma): notify_alert_telegram usa _resolve_client_config; flush_outbox risolve config per cliente. Test tests/test_telegram_client_override_p03.py 5/5. main 2394d93 ancora contiene backend/backend (191 file).
+
+## P0.3 CONFERMATO. backend/backend: lo toglie utente con PR #557, NON includerla piu. P0.4 in corso, poi "pronto per salvare" (P0.3+P0.4), poi P2.1.
+
+## P0.4 implementato: notifications._send_email niente mock (email_not_configured/no_recipients/failed per HTTP!=2xx), admin_recipients(), connector_watchdog passa destinatari (2 punti), alert_chain_test usa admin_recipients ed esito email reale, status email_configured + pannello rosso. Test tests/test_email_real_p04.py 6/6. PRONTO PER SALVARE P0.3+P0.4 (senza backend/backend). Poi P2.1.
+
+## CODA TV: P0.5 sicurezza TV (chiave per schermo hashata revocabile ?key=, 401, localStorage) ORA; poi P1.22 affidabilita TV (banner dati vecchi >30s, togliere to_list limiti + warning, allineare dedup_poll_records->liveness_resolver = P1.6); P1.23 layout TV (stato rosso/giallo/verde, WAN offline rossa, colore card = riga piu grave, eventi info in fondo senza suono, font clamp/vw e card che riempiono, display_name, nascondi popup Installa Argus su /tv, avviso AUDIO DISATTIVATO). Test agent con 6 e 20 clienti. Poi P2.1.
+
+## P0.5 implementato (attesa conferma): tv_keys (sha256, prefix, revoked_at, last_used_at/ip), require_tv_access (?key=/X-TV-Key o utente loggato) su /api/tv/dashboard e hardware-health, admin /api/admin/tv-keys (list/create/revoke), TvKeysPage /settings/tv-keys + voce in SettingsPage, TvDashboardPage legge ?key= -> localStorage argus_tv_key, schermata non autorizzato; interceptor 401 non fa logout per /api/tv/. Test tests/test_tv_auth_p05.py 5/5.
+
+## P0.5 CONFERMATO. Salvataggio P0.3+P0.4+P0.5 da Marco. P1.22 in corso (+ QR indirizzo TV in TvKeysPage). Poi P1.23.
+
+## P1.22 implementato: liveness.py rimosso, liveness_resolver.best_poll_record/dedup_poll_records (alert_engine._best_poll_record delega); tv_dashboard senza troncamenti + _warn_big, feed alert per cliente/severita top30 via aggregazione; frontend banner DATI NON AGGIORNATI >30s (timestamp invariato o errore), "Aggiornato hh:mm:ss"; QR in TvKeysPage. Test tests/test_tv_reliability_p122.py 3/3.
+
+## P1.22/23 aggiunte utente: vitali stale -> SENZA DATI arancione con tempo ultimo dato; stessi numeri TV/Panoramica/cliente (test confronto); backup TV = clienti con KO per ultimo esito job (dipende P1.12); layout: barra TUTTO OK/ATTENZIONE/GUASTO + ora, 4 numeri (VITALI GIU, SEDI OFFLINE, SENZA DATI, CLIENTI BACKUP KO), card problemi grandi max4 righe + durata + "+N altri", OK in striscia in basso, ticker info senza suono, font clamp TV 55". Screenshot 0/6/20 clienti.
+
+## P1.22+P1.23 TV implementati (attesa conferma): vitali da overview_data() (parita Panoramica), vital_nodata, global_stats vital_down/sites_offline/vital_nodata/clients_backup_ko; nuovo layout components/tv/TvBoard.jsx+css (barra GUASTO/ATTENZIONE/TUTTO OK, 4 numeri, card adattive cols/rows/scale, striscia OK in basso, ticker info, audio OFF banner), popup info/nuovi dispositivi senza suono, PwaInstallBanner nascosto su /tv. seed tests/seed_tv_demo.py N|--clean. Test p123 3/3. Nota: overview conta legacy db.devices (86BIT 2 online da legacy). Pagina cliente "Salute Vitali" non ancora allineata.
+
+## CODA: card compatte -> durata UNA volta nel piede (problema piu grave), riga a tutta larghezza. P1.24 (dopo P1.22/23, prima di P2.1): (a) togliere db.devices da overview_data(), solo liveness_resolver; PRIMA dire quanti vitali cambiano stato in anteprima; (b) allineare Salute Vitali pagina cliente con test parita.
+
+## TV compatte: durata nel piede (problema piu grave) + "+N altri"; nomi interi. P1.24 implementato: overview senza db.devices + dedup_poll_records liveness_resolver; GET /api/overview/clients/{id}/vitals; ClientOverviewPage Salute Vitali da endpoint (+ senza dati arancione); TV esclude status off da senza dati. Anteprima: 2 vitali 86BIT passano online->senza dati. Test p123 4/4.
+
+## P1.22+P1.23+P1.24 CONFERMATI. Marco salva su GitHub P0.3+P0.4+P0.5+P1.22+P1.23+P1.24. CODA: P2.1 (ora) -> P1.25: (a) badge lista dispositivi pagina cliente dallo stesso calcolo dell'intestazione (liveness_resolver, no PC-MARIO OFFLINE vs senza dati); (b) "senza dati" ovunque al posto di STALE; (c) pagina "non trovata" al posto dello schermo nero + redirect /clients/<id> -> /client/<id>.
+## P2.1 implementato (attesa conferma): silent_errors.py (note(site,e) sync, buffer, log 1/5min per site, flush in bucket orari Mongo silent_errors TTL 8gg via expire_at, summary 24h); flush in engine_heartbeat.beat; status Alert Guard "silent_errors"; indici in server.py startup. 36 except muti -> note() in alert_engine(13) alert_filter(3) liveness_resolver(6) connector_watchdog(4) hardware_alerts(7) routes/alerts(3). AlertGuardPanel sezione "Errori nascosti nella catena alert (24h)". Test tests/test_silent_errors_p21.py 3/3 (fallito prima). Nessun alert cambia.
+## SCOPERTA P2.1: datto_devices.datto_last_seen e' epoch ms (Int64): liveness_resolver.build_positive_evidence (e routes/devices.py fresh=True su errore) non lo parsa -> Datto "online" vecchio conta come prova online (TV/Panoramica/pagina cliente/alert_hygiene che CHIUDE alert offline come "rientrato"). Anteprima preview: 39 evidenze Datto -> 0; 25 device cambiano online->stale/pending, 0 vitali. NON corretto: in attesa conferma (usare alert_engine._parse_dt).

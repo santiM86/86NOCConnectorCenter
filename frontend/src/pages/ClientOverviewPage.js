@@ -2188,6 +2188,11 @@ function DeviceActionsBar({ d, testingId, onWebConsole, showWebConsole, webPort,
 
 /* ==================== DEVICES TAB ==================== */
 function DevicesTab({ devices, clientId, onRefresh, onOptimisticUpdate }) {
+  // P1.24: "Salute Vitali" dallo stesso calcolo di Panoramica e TV
+  const [vitalSum, setVitalSum] = useState(null);
+  useEffect(() => {
+    axios.get(`${API}/overview/clients/${clientId}/vitals`).then(r => setVitalSum(r.data)).catch(() => setVitalSum(null));
+  }, [clientId, devices]);
   const navigate = useNavigate();
   const [showAdd, setShowAdd] = useState(false);
   const [profileTarget, setProfileTarget] = useState(null);
@@ -2743,10 +2748,8 @@ function DevicesTab({ devices, clientId, onRefresh, onOptimisticUpdate }) {
     <div className="space-y-3">
       {(() => {
         const vit = devices.filter(d => d.is_vital === true && !_isMcast(d));
-        if (vit.length === 0) return null;
-        const online = vit.filter(d => d.status === "online" || d.status === "active").length;
-        const off = vit.filter(d => d.status === "off").length;
-        const offline = vit.length - online - off;
+        if (!vitalSum || vitalSum.total === 0) return null;
+        const { online, off, offline, nodata } = vitalSum;
         const withSwitch = vit.filter(d => d.switch_ip).length;
         return (
           <div className="flex items-center gap-4 px-4 py-2.5 rounded-lg border border-[var(--bg-border)] bg-[var(--bg-panel)]" data-testid="vital-health-header">
@@ -2764,6 +2767,13 @@ function DevicesTab({ devices, clientId, onRefresh, onOptimisticUpdate }) {
               <span className={`text-sm font-bold ${offline > 0 ? "text-red-500" : "text-[var(--text-muted)]"}`}>{offline}</span>
               <span className="text-[10px] text-[var(--text-muted)]">offline</span>
             </div>
+            {nodata > 0 && (
+              <div className="flex items-center gap-1.5" title="Vitali senza dati recenti (stato incerto)" data-testid="vital-health-nodata">
+                <span className="w-2 h-2 rounded-full bg-orange-400" />
+                <span className="text-sm font-bold text-orange-400">{nodata}</span>
+                <span className="text-[10px] text-[var(--text-muted)]">senza dati</span>
+              </div>
+            )}
             {off > 0 && (
               <div className="flex items-center gap-1.5" title="VM Hyper-V spente (stato dall'host) — nessun alert di down">
                 <span className="w-2 h-2 rounded-full bg-slate-400" />
@@ -2772,7 +2782,7 @@ function DevicesTab({ devices, clientId, onRefresh, onOptimisticUpdate }) {
               </div>
             )}
             <span className="text-[10px] text-[var(--text-muted)] ml-auto">
-              {online}/{vit.length} vitali attivi{withSwitch > 0 ? ` · ${withSwitch} con dipendenza switch` : ""}
+              {online}/{vitalSum.total} vitali attivi{withSwitch > 0 ? ` · ${withSwitch} con dipendenza switch` : ""}
             </span>
           </div>
         );

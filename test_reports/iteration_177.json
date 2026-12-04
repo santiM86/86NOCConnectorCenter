@@ -1,0 +1,33 @@
+{
+  "summary": "Retest of P1.23 /tv layout at 1920x1080 with 6/12/24/40 clients in problem (seed_tv_demo.py 5/11/23/39 + 86BIT_Office), admin logged in with a 2FA token, banner clicked, measured with tv_measure.js. FIXED from iteration_176: (1) 12-case: no clipping. Every .tvb-rows has scrollHeight<=clientHeight and every row fits inside its card, including 86BIT_Office with 3 rows + '+5 altri'. (2) Compact cards: the status word comes first and is always visible (0 rows missing GIÙ/SEDE OFFLINE/SONDA OFFLINE). (3) Names in the 6/12 cases wrap to 2 lines without cutting a word. (4) 40-case: page 1 and page 2 cards are the same height (174px), and page 2 uses a fixed 4-row grid. Re-checked and passing: columns 3/4/6/6, max rows 4/3/1/1, 0 visible text under 18px, info events only in tv-info-ticker (0 in cards), 'AZIENDE OK 0/N', 'Pagina 1 di 2' -> 'Pagina 2 di 2' after 16s. Page 1 is 24/24 reds (API: 35 reds of 40) and page 2 has the other 11 reds then 5 yellows, with no overlap between pages. NEW REGRESSION in compact (13+) cards: when the client name wraps to 2 lines and the row has a duration, the duration line 'da 2h 15m' is cut in half and runs into '+1 altri' (6/24 cards in the 24 case, 12/24 on 40-page-1, 4/16 on page 2). Also '86BIT_Office' is broken mid-word ('86BIT_Offic' / 'e') in compact cards because of overflow-wrap:anywhere.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TvProblemCard compact (13+ clients)", "issue": "Card is 174px tall. A 2-line name (~39px font x2) + row text + duration line + '+N altri' + padding is taller than the card, so .tvb-rows (flex 1 1, min-height 0, overflow hidden) shrinks and cuts the 'da 2h 15m' line in half, right above '+1 altri'. Affected cards: Studio Legale Verdi, Banca Locale, Bocchi MariaLuisa 22, Farmacia Centrale, Scuola Media, Studio Bozzetto (24 case) and 12 cards on 40 page 1. Only cards with a 1-line name show the duration in full. Possible fixes: smaller name font in compact (e.g. ~30px), put '+N altri' on the same line as the duration, or drop the '+N' line when the name has 2 lines.", "selector": ".tvb-grid.compact .tvb-rows / .tvb-row-when", "priority": "HIGH"},
+      {"component": "TvProblemCard name (compact)", "issue": "'86BIT_Office' is wider than the compact card, so overflow-wrap:anywhere breaks it as '86BIT_Offic' + 'e'. Use a smaller name font in compact or text-overflow on single long words (overflow-wrap:break-word still splits; fitting the font is better).", "selector": "[data-testid=tv-client-name]", "priority": "MEDIUM"},
+      {"component": "TvProblemCard name (compact)", "issue": "The 2-line clamp still cuts some names: 'Studio Legale…', 'Bocchi MariaLuis…' (next to 'Bocchi MariaLuisa'). Better than before, but similar names are still hard to tell apart.", "selector": "[data-testid=tv-client-name]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/tv all cases", "issues": ["'+1 altri' is still shown; the singular should be '+1 altro'.", "6/12 big cards: 'RAID degradato · N…' and 'SEDE OFFLINE · TEST FAIL…' still cut off horizontally while the card has a lot of empty space below."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/tv_measure.js", "/app/backend/tests/tv_layout_helper.py", "/app/backend/tests/seed_tv_demo.py"],
+  "screenshots": {"6": "/app/test_reports/shots/tv_06_r2.jpeg", "12": "/app/test_reports/shots/tv_12_r2.jpeg", "24": "/app/test_reports/shots/tv_24_r2.jpeg", "40_page1": "/app/test_reports/shots/tv_40_p1_r2.jpeg", "40_page2": "/app/test_reports/shots/tv_40_p2_r2.jpeg"},
+  "action_items": [
+    "Compact cards: stop the duration line from being cut when the name wraps to 2 lines (smaller compact name font, or put '+N altri' inline with the duration).",
+    "Compact name: make '86BIT_Office'-length single words fit (smaller font) instead of breaking them mid-word.",
+    "Use '+1 altro' for the singular."
+  ],
+  "critical_code_review_comments": [
+    "TvBoard.css .tvb-card-name uses overflow-wrap:anywhere, which breaks long single words mid-word in narrow cards.",
+    "Compact layout has no space budget: name (up to 2 lines) + row (2 lines with duration) + .tvb-more do not fit in 1/4 of the grid height at 1080p.",
+    "Seed note: the backend auto-resolves the seeded 'vendor_raid_degraded' alerts within about 25s, so seeded cards show fewer rows than in iteration_176. This is not a frontend bug, but it means a 3-row card was only tested with 86BIT_Office in the 12 case."
+  ],
+  "updated_files": ["/app/backend/tests/tv_measure.js (new: layout measurement JS for /tv)"],
+  "success_rate": {"backend": "N/A (skipped)", "frontend": "4/4 previous issues fixed; structural checks 100%; 1 new HIGH visual regression (compact duration clipping) + 1 MEDIUM (mid-word name break)"},
+  "seed_data_creation": "seed_tv_demo.py 5/11/23/39 (tvdemo-*), cleaned with --clean. Verified 0 tvdemo clients/alerts left and the dashboard is back to 1 client (86BIT_Office).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Token: env from backend/.env AND frontend/.env, then `python tests/tv_layout_helper.py token > /tmp/tvtok`. In the browser script: open /login, wait for networkidle, set localStorage noc_token, goto /tv (domcontentloaded), wait 5s, click tv-audio-off-banner, wait 10s, then page.evaluate(open('/app/backend/tests/tv_measure.js').read()). The rowOutside/rowsOverflow fields catch the compact duration clipping."
+}

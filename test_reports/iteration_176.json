@@ -1,0 +1,35 @@
+{
+  "summary": "Frontend-only test of P1.23 /tv layout rule at 1920x1080 with 6, 12, 24 and 40 clients in problem (seed_tv_demo.py 5/11/23/39 + 86BIT_Office), admin logged in via 2FA token. All structural checks pass: card count 6/12/24/24+16, grid columns 3/4/6/6, max rows per card 4/3/1/1, no card scrollHeight overflow, 0 visible text elements under 18px, tv-ok-count 'AZIENDE OK 0/N', info events ('VITALE IP cambiato') only in tv-info-ticker (0 in cards), no popups. 40 case: 'Pagina 1 di 2' -> page 1 = 24 cards ALL crit (API counts 35 reds, so first page is reds only, as required); after 16 s 'Pagina 2 di 2' with 16 different cards (11 remaining reds first, then 5 yellow), no overlap. Visual problems found: (1) 12-case clipped 3rd row, (2) compact cards truncate the problem text so the key word is lost ('SRV-D…' hides 'GIÙ'), (3) client names truncated so near-duplicate names cannot be told apart, (4) page 2 cards are a different height from page 1. Cleanup done (--clean), only 86BIT_Office is left.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TvProblemCard (4-col layout, 7-12 clients)", "issue": "Card for 86BIT_Office (8 rows -> 3 shown + '+5 altri') is only 209px tall: name (~51px) + 3 rows (~104px) + '+N altri' (~27px) + padding/border (~30px) is about 217px. .tvb-rows (flex 1 1, min-height 0, overflow hidden) shrinks and cuts the 3rd row ('AGENT OFFLIN…') in half, and '+5 altri' sits right under the cut row. The card itself has no scroll overflow, so the scrollHeight check misses it. Fix: limit rows to what fits (e.g. rows:2 when there is a '+N' line), or shrink the font / reserve space for .tvb-more. See screenshot tv_12.jpeg.", "selector": "[data-testid=tv-client-card] .tvb-rows", "priority": "HIGH"},
+      {"component": "TvProblemCard compact (13+ clients)", "issue": "The single problem line truncates the meaning: 'SRV-DC01 GIÙ' + 'da 2h 16m' shows as 'SRV-D…  da 2h 16m', so the word GIÙ is never visible. 'SEDE OFFLINE · WAN…' and 'SONDA OFFLIN…' are also cut. 24/24 row texts are truncated, yet each card has about 80px of empty vertical space (card 168px, content about 3 lines). Suggestion: let the row text wrap to 2 lines in compact mode, put the duration on its own line, or put the status word (GIÙ/OFFLINE) first.", "selector": ".tvb-grid.compact .tvb-row-txt", "priority": "HIGH"},
+      {"component": "TvProblemCard name", "issue": "Client names are truncated in 14/24 compact cards and 4/12 in the 4-col layout. With 40 clients, 'Clinica Sole' vs 'Clinica Sol…' and 'Bocchi Ma…' vs 'Bocchi Ma…' cannot be told apart. Consider 2-line names or a smaller font for names (they are 39px in compact, and the 18px floor leaves room).", "selector": "[data-testid=tv-client-name]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/tv 40 clients page 2", "issues": ["Page 2 has 16 cards, so the grid has 3 rows and cards are 230px tall vs 168px on page 1. Card size jumps on every rotation and cards are mostly empty. Consider always using 4 rows (repeat(4,1fr)) for every page when paginating."]},
+      {"screen": "/tv all cases", "issues": ["'+1 altri' is wrong in Italian, it should be '+1 altro'.", "6-case: 86BIT_Office shows two rows 'SEDE OFFLINE · WAN TEST…' that look the same because the WAN label is cut.", "6/12-case: the big cards have a lot of empty space while the text still truncates horizontally ('RAID degradato · N…')."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/tv_layout_helper.py", "/app/backend/tests/seed_tv_demo.py"],
+  "screenshots": {"6": "/app/test_reports/shots/tv_06.jpeg", "12": "/app/test_reports/shots/tv_12.jpeg", "24": "/app/test_reports/shots/tv_24.jpeg", "40_page1": "/app/test_reports/shots/tv_40_p1.jpeg", "40_page2": "/app/test_reports/shots/tv_40_p2.jpeg"},
+  "action_items": [
+    "Fix the 3rd-row clipping in the 4-col layout when the card also shows '+N altri' (TvBoard.css .tvb-rows / layoutFor rows).",
+    "Compact cards: make the most serious problem readable (wrap to 2 lines or put the status word first). Right now 'GIÙ' is never visible.",
+    "Reduce client-name truncation (2 lines or a smaller name font) so similar names can be told apart.",
+    "Keep the card height the same across pages (use a fixed 4 rows when paginating).",
+    "Use '+1 altro' for the singular."
+  ],
+  "critical_code_review_comments": [
+    "Not testable in preview: OK_CHIPS_MAX>20 (only count, no chips) and the case '>24 problems but reds < 24' (reds first, then the rest). The preview has 0 OK clients and the seed makes 35/39 reds. Code review of paginate() and the okClients.length<=20 check looks correct.",
+    "usePages: the interval is reset only when pages.length changes; the 5s polling re-sorts problems, so page contents can shift between polls (acceptable)."
+  ],
+  "updated_files": ["/app/backend/tests/tv_layout_helper.py (new test helper: login+2FA token, red/problem counts from /api/tv/dashboard)"],
+  "success_rate": {"backend": "N/A (skipped)", "frontend": "Functional checks 100% (cols/rows/font>=18/pagination/reds-first/ok-count/info-only-in-ticker); 3 visual issues found"},
+  "seed_data_creation": "seed_tv_demo.py 5/11/23/39 (tvdemo-* ids), cleaned with --clean at the end; dashboard back to 1 client (86BIT_Office).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: get the token with `python tests/tv_layout_helper.py token` (env from backend/.env + frontend/.env), set localStorage noc_token on /login (wait for networkidle first, otherwise goto /tv is aborted), then go to /tv with wait_until=domcontentloaded. Check row clipping against the .tvb-rows container (rc.scrollHeight>rc.clientHeight), not only the card."
+}

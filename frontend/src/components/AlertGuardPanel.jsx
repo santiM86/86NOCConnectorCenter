@@ -24,8 +24,24 @@ const RunRow = ({ r }) => (
   <div className="flex items-center justify-between text-[11px] border-t border-[var(--bg-border)] pt-1" data-testid={`guard-run-${r.id}`}>
     <span className="text-[var(--text-muted)]">{fmt(r.started_at)} · {r.trigger}</span>
     <span className={r.ok ? "text-emerald-400" : "text-red-400"}>
-      {r.ok ? "Telegram arrivato" : `FALLITA: ${r.failed_step} — ${r.error || ""}`}
+      {r.ok ? "Telegram arrivato" : `FALLITA: ${r.failed_step} — ${r.error || ""}${r.email ? (r.email.success ? " · email inviata" : ` · email NON inviata (${r.email.error || "errore"})`) : ""}`}
     </span>
+  </div>
+);
+
+const SilentErrors = ({ rows }) => (
+  <div className="space-y-1" data-testid="guard-silent-errors">
+    <div className="text-[11px] text-[var(--text-muted)]">Errori nascosti nella catena alert (ultime 24h)</div>
+    {rows.length === 0 ? (
+      <div className="text-[11px] text-emerald-400" data-testid="guard-silent-errors-none">Nessun errore nascosto.</div>
+    ) : rows.map((r) => (
+      <div key={r.site} className="flex items-start justify-between gap-3 text-[11px] border-t border-[var(--bg-border)] pt-1" data-testid={`guard-silent-${r.site}`}>
+        <span className="text-[var(--text-secondary)] font-mono">{r.site}</span>
+        <span className="text-amber-400 text-right" title={r.last_error}>
+          {r.count_24h}× · {fmt(r.last_at)}<br /><span className="text-[var(--text-muted)]">{(r.last_error || "").slice(0, 90)}</span>
+        </span>
+      </div>
+    ))}
   </div>
 );
 
@@ -63,10 +79,14 @@ export const AlertGuardPanel = () => {
       <div className="space-y-1" data-testid="guard-heartbeats">
         <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]"><Heartbeat size={12} /> Battiti dei loop</div>
         {(hb?.loops || []).map((l) => <LoopRow key={l.name} loop={l} stale={hb.stale.includes(l.name)} />)}
+        <div className={`text-[11px] ${hb?.email_configured ? "text-emerald-400" : "text-red-400 font-semibold"}`} data-testid="guard-email-status">
+          Email di emergenza: {hb?.email_configured ? "configurata" : "email non configurata (SENDGRID_API_KEY / SENDER_EMAIL)"}
+        </div>
         <div className="text-[11px] text-[var(--text-muted)]" data-testid="guard-external-ping">
           Ping esterno: {hb?.external_ping ? "attivo" : "non configurato (HEALTHCHECK_PING_URL)"}
         </div>
       </div>
+      <SilentErrors rows={hb?.silent_errors || []} />
       <div className="space-y-1" data-testid="guard-chain-history">
         <div className="text-[11px] text-[var(--text-muted)]">Ultime prove allarme</div>
         {(st?.chain_tests || []).length === 0 && <div className="text-[11px] text-[var(--text-muted)]">Nessuna prova eseguita.</div>}

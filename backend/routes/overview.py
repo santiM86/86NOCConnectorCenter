@@ -56,6 +56,27 @@ async def _degraded_overview(error: str) -> dict:
 @router.get("/overview/clients")
 async def get_clients_overview(current_user: dict = Depends(get_current_user)):
     """Returns aggregated status for all clients: WAN, devices, alerts, backup, printers."""
+    return await overview_data()
+
+
+@router.get("/overview/clients/{client_id}/vitals")
+async def get_client_vitals(client_id: str, current_user: dict = Depends(get_current_user)):
+    """Salute Vitali della pagina cliente: stesso calcolo di Panoramica e TV (P1.24)."""
+    if current_user.get("role") == "client" and current_user.get("client_id") != client_id:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="Accesso negato")
+    data = await overview_data()
+    c = next((x for x in data.get("clients", []) if x.get("id") == client_id), None)
+    vl = ((c or {}).get("detail") or {}).get("vital_list") or []
+    online = sum(1 for v in vl if v.get("status") == "online")
+    offline = sum(1 for v in vl if v.get("status") == "offline")
+    off = sum(1 for v in vl if v.get("status") == "off")
+    return {"total": len(vl), "online": online, "offline": offline, "off": off,
+            "nodata": len(vl) - online - offline - off, "vitals": vl}
+
+
+async def overview_data() -> dict:
+    """Panoramica con cache condivisa: fonte unica dei contatori vitali anche per la TV (P1.22)."""
     now = time.monotonic()
     if _overview_cache["data"] is not None and now - _overview_cache["at"] < _OVERVIEW_TTL_S:
         return _overview_cache["data"]
@@ -96,13 +117,14 @@ async def _compute_clients_overview() -> dict:
         {"status": "active"}, {"_id": 0, "client_id": 1, "severity": 1, "title": 1, "device_name": 1, "created_at": 1, "id": 1}
     ).to_list(10000)
 
-    devices = await db.devices.find({}, {"_id": 0, "client_id": 1, "status": 1, "ip_address": 1, "name": 1, "device_type": 1}).to_list(10000)
+    # P1.24: niente piu' db.devices (collezione legacy): un suo vecchio "active" mascherava vitali senza dati.
+    devices: list = []
 
     # Also include connector-discovered devices (device_poll_status) and manually managed devices (managed_devices)
     # Also need reachable + last_poll to infer status
-    poll_devices = await db.device_poll_status.find(
-        {}, {"_id": 0, "client_id": 1, "device_ip": 1, "device_name": 1, "sys_name": 1, "sys_descr": 1, "sys_object_id": 1, "status": 1, "device_type": 1, "device_class": 1, "reachable": 1, "last_poll": 1, "monitor_type": 1, "consecutive_failures": 1, "last_reachable_at": 1, "vendor": 1, "model": 1, "method": 1, "ping_method": 1}
-    ).to_list(10000)
+    # P1.24: record di poll completi e UNO per (cliente, IP) scelto come motore alert e TV (liveness_resolver)
+    from liveness_resolver import dedup_poll_records
+    poll_devices = dedup_poll_records(await db.device_poll_status.find({}, {"_id": 0}).to_list(None))
     managed_devices_raw = await db.managed_devices.find(
         {}, {"_id": 0, "client_id": 1, "ip": 1, "mac": 1, "name": 1, "name_locked": 1, "hostname": 1, "mdns_name": 1, "fingerbank_device_name": 1, "device_type": 1, "device_type_user_locked": 1, "vendor": 1, "model": 1, "sys_descr": 1, "sys_object_id": 1, "mac_is_random": 1, "source": 1, "last_seen_at": 1, "is_vital": 1}
     ).to_list(10000)

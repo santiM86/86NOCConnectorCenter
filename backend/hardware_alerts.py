@@ -16,6 +16,7 @@ Comportamento:
 - Notifiche via dispatcher esistente (Telegram/WebPush) in alert_engine.
 """
 from __future__ import annotations
+import silent_errors
 
 import logging
 import re
@@ -361,8 +362,8 @@ async def _resolve_alert(db, cfg, dedup_key: str, recovery_msg: str) -> None:
     try:
         import webpush as _wp
         await _wp.notify_new_alert(db, rec)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("hardware_alerts._resolve_alert", _se)
     # Telegram: UN solo messaggio di rientro, SOLO se l'apertura era stata
     # notificata su Telegram (mantiene 1 apertura + 1 rientro, chat non intasata).
     # Passa per notify_recovery_telegram che bypassa la soglia severità (il rientro
@@ -372,8 +373,8 @@ async def _resolve_alert(db, cfg, dedup_key: str, recovery_msg: str) -> None:
             _act = dict(active)
             _act["resolved_at"] = now
             await notify_recovery_telegram(db, _act, detail=recovery_msg)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _se:  # noqa: BLE001
+            silent_errors.note("hardware_alerts._resolve_alert", _se)
 
 
 _SEV_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
@@ -405,8 +406,8 @@ async def _emit_or_update(db, cfg, *, client_id: str, client_name: str,
                    "force_telegram": True}
             try:
                 await _dispatch_notification(db, cfg, upd)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as _se:  # noqa: BLE001
+                silent_errors.note("hardware_alerts._emit_or_update", _se)
         return
     # Anti-flapping: se lo stesso problema si era chiuso da <30 min, lo riapre in silenzio.
     from datetime import timedelta
@@ -490,8 +491,8 @@ async def evaluate_hardware_alerts(db, *, client_id: str, device_ip: str,
             if not profile_key:
                 profile_key = mdoc.get("profile_key")
             device_temp_override = {"warn": mdoc.get("temp_warn_c"), "crit": mdoc.get("temp_crit_c")}
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("hardware_alerts.evaluate_hardware_alerts", _se)
     if not profile_key:
         try:
             ps = await db.device_poll_status.find_one(
@@ -500,8 +501,8 @@ async def evaluate_hardware_alerts(db, *, client_id: str, device_ip: str,
             )
             if ps:
                 profile_key = ps.get("profile_key")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _se:  # noqa: BLE001
+            silent_errors.note("hardware_alerts.evaluate_hardware_alerts", _se)
     if not profile_key:
         return
     prof = await get_effective_profile(db, profile_key) or {}
@@ -513,8 +514,8 @@ async def evaluate_hardware_alerts(db, *, client_id: str, device_ip: str,
             {"client_id": client_id}, {"_id": 0, "temp_by_type": 1})
         if _at:
             client_temp_by_type = _at.get("temp_by_type") or {}
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("hardware_alerts.evaluate_hardware_alerts", _se)
     _dt = temp_type_key(device_type, mdoc.get("device_class") if mdoc else None, profile_key, prof.get("family"))
     device_type = _dt or device_type
     _has_temp_override = any(
@@ -531,8 +532,8 @@ async def evaluate_hardware_alerts(db, *, client_id: str, device_ip: str,
         cdoc = await db.clients.find_one({"id": client_id}, {"_id": 0, "name": 1})
         if cdoc:
             client_name = cdoc.get("name") or ""
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("hardware_alerts.evaluate_hardware_alerts", _se)
     device_name = device_name or device_ip
 
     # ---- CPU % (con debounce: solo dopo N cicli consecutivi sopra soglia) ----

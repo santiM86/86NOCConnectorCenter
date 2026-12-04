@@ -25,6 +25,8 @@ async def beat(db, name: str) -> None:
     if now_m - _last_write.get(name, -1e9) < _THROTTLE_S:
         return
     _last_write[name] = now_m
+    import silent_errors
+    await silent_errors.flush(db)
     try:
         await db.engine_heartbeats.update_one(
             {"_id": name}, {"$set": {"at": datetime.now(timezone.utc).isoformat(), "pid": os.getpid()}}, upsert=True)
@@ -95,6 +97,7 @@ async def check_tick(db, now: Optional[datetime] = None) -> List[str]:
 
 
 async def status(db) -> dict:
+    import silent_errors
     now = datetime.now(timezone.utc)
     beats = {d["_id"]: d async for d in db.engine_heartbeats.find({}, {"pid": 0})}
     return {
@@ -103,4 +106,6 @@ async def status(db) -> dict:
         "stale": await stale_loops(db, now),
         "stale_minutes": STALE_MINUTES,
         "external_ping": bool((os.environ.get("HEALTHCHECK_PING_URL") or "").strip()),
+        "email_configured": bool(os.environ.get("SENDGRID_API_KEY") and os.environ.get("SENDER_EMAIL")),
+        "silent_errors": await silent_errors.summary(db),
     }

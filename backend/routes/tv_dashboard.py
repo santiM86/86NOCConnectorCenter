@@ -4,11 +4,83 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter
+import hashlib
+import secrets
+import uuid
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
 from database import db
+from deps import get_current_user
 
 logger = logging.getLogger("tv_dashboard")
 router = APIRouter(prefix="/api/tv", tags=["tv-dashboard"])
+admin_router = APIRouter(prefix="/api/admin/tv-keys", tags=["tv-keys"])
+
+
+# ---- P0.5 Chiave TV per schermo (hashata, revocabile) ----
+def _hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+async def require_tv_access(request: Request, key: Optional[str] = Query(None)) -> dict:
+    """Accesso TV: chiave schermo valida (?key= o header X-TV-Key) oppure utente loggato."""
+    k = key or request.headers.get("X-TV-Key")
+    if k:
+        doc = await db.tv_keys.find_one({"key_hash": _hash_key(k), "revoked_at": None}, {"_id": 0, "id": 1, "name": 1})
+        if doc:
+            now = datetime.now(timezone.utc)
+            await db.tv_keys.update_one(
+                {"id": doc["id"], "$or": [{"last_used_at": None},
+                                          {"last_used_at": {"$lt": (now - timedelta(minutes=1)).isoformat()}}]},
+                {"$set": {"last_used_at": now.isoformat(),
+                          "last_ip": request.client.host if request.client else None}})
+            return {"tv_key": doc["id"]}
+    auth = request.headers.get("Authorization") or ""
+    if auth.lower().startswith("bearer "):
+        from fastapi.security import HTTPAuthorizationCredentials
+        return await get_current_user(request, HTTPAuthorizationCredentials(scheme="Bearer", credentials=auth[7:]))
+    raise HTTPException(status_code=401, detail="Chiave TV mancante o revocata")
+
+
+class TvKeyCreate(BaseModel):
+    name: str
+
+
+def _admin(current_user: dict) -> None:
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Solo admin")
+
+
+@admin_router.get("")
+async def list_tv_keys(current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    return await db.tv_keys.find({}, {"_id": 0, "key_hash": 0}).sort("created_at", -1).to_list(None)
+
+
+@admin_router.post("")
+async def create_tv_key(body: TvKeyCreate, current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    name = body.name.strip()[:80]
+    if not name:
+        raise HTTPException(status_code=400, detail="Nome schermo obbligatorio")
+    key = "tv_" + secrets.token_urlsafe(24)
+    doc = {"id": str(uuid.uuid4()), "name": name, "key_hash": _hash_key(key), "prefix": key[:7],
+           "created_at": datetime.now(timezone.utc).isoformat(), "created_by": current_user.get("email"),
+           "revoked_at": None, "last_used_at": None, "last_ip": None}
+    await db.tv_keys.insert_one(dict(doc))
+    logger.info("[tv-keys] creata chiave '%s' da %s", name, current_user.get("email"))
+    return {"id": doc["id"], "name": name, "key": key, "prefix": doc["prefix"]}
+
+
+@admin_router.post("/{key_id}/revoke")
+async def revoke_tv_key(key_id: str, current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    r = await db.tv_keys.update_one({"id": key_id, "revoked_at": None}, {"$set": {
+        "revoked_at": datetime.now(timezone.utc).isoformat(), "revoked_by": current_user.get("email")}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Chiave non trovata o gia' revocata")
+    return {"ok": True}
 
 
 # --- Hardware Health Matrix aggregation helpers ------------------------------
@@ -191,10 +263,22 @@ _TV_TTL_S = 4
 _tv_cache: dict = {"at": 0.0, "data": None}
 _tv_lock = asyncio.Lock()
 
+# P1.22: niente troncamenti silenziosi; avviso se i volumi superano le soglie attese
+_TV_WARN = {"clients": 300, "connector_status": 500, "managed_agents": 3000, "device_poll_status": 30000,
+            "managed_devices": 30000, "printer_status": 3000, "wan_client_diagnosis": 500,
+            "wan_probe_results": 5000, "backup_status": 5000}
+_TV_FEED_PER_CLIENT = 30  # alert per cliente e severita' nel feed (i conteggi restano esatti)
+
+
+def _warn_big(name: str, rows: list) -> list:
+    if len(rows) > _TV_WARN[name]:
+        logger.warning("tv/dashboard: %s ha %d documenti (soglia %d) — dashboard piu' lenta", name, len(rows), _TV_WARN[name])
+    return rows
+
 
 @router.get("/dashboard")
-async def tv_dashboard_data():
-    """Aggregated data for TV display. No auth required for easy TV setup."""
+async def tv_dashboard_data(_access: dict = Depends(require_tv_access)):
+    """Aggregated data for TV display. Richiede chiave TV dello schermo o utente loggato (P0.5)."""
     if _tv_cache["data"] is not None and time.monotonic() - _tv_cache["at"] < _TV_TTL_S:
         return _tv_cache["data"]
     async with _tv_lock:
@@ -222,11 +306,11 @@ async def _compute_tv_dashboard():
     five_min_ago = (now - timedelta(minutes=5)).isoformat()
 
     # 1. All clients
-    clients_raw = await db.clients.find({}, {"_id": 0, "api_key": 0}).to_list(100)
+    clients_raw = _warn_big("clients", await db.clients.find({}, {"_id": 0, "api_key": 0}).to_list(None))
     client_name_map = {c["id"]: c["name"] for c in clients_raw}
 
     # 2. All connector statuses (LEGACY connector_status + agent v4 managed_agents)
-    connectors = await db.connector_status.find({}, {"_id": 0}).to_list(100)
+    connectors = _warn_big("connector_status", await db.connector_status.find({}, {"_id": 0}).to_list(None))
     connector_map = {c.get("client_id"): c for c in connectors}
     # v2026-06 FIX: gli agent v4 scrivono l'heartbeat in `managed_agents`, non in
     # `connector_status` (legacy). Senza questo, ogni cliente risultava "NO SONDA".
@@ -236,7 +320,8 @@ async def _compute_tv_dashboard():
     agent_version_by_client = {}
     agents_all = await db.managed_agents.find(
         {}, {"_id": 0, "client_id": 1, "connected": 1, "last_heartbeat_at": 1,
-             "last_seen_at": 1, "agent_version": 1, "version": 1}).to_list(5000)
+             "last_seen_at": 1, "agent_version": 1, "version": 1}).to_list(None)
+    _warn_big("managed_agents", agents_all)
     for a in agents_all:
         acid = a.get("client_id")
         if not acid:
@@ -251,13 +336,13 @@ async def _compute_tv_dashboard():
                 agent_version_by_client[acid] = ver
 
     # 3. All device poll statuses
-    all_devices = await db.device_poll_status.find({}, {"_id": 0}).to_list(2000)
-    # Fonte UNICA di liveness condivisa: dedup canonica (reachable wins, poi recente).
-    from liveness import dedup_poll_records
+    all_devices = _warn_big("device_poll_status", await db.device_poll_status.find({}, {"_id": 0}).to_list(None))
+    # Fonte UNICA: stessa scelta del record di poll del motore alert (liveness_resolver).
+    from liveness_resolver import dedup_poll_records
     all_devices = dedup_poll_records(all_devices)
 
     # 4. Managed devices (for names)
-    managed = await db.managed_devices.find({}, {"_id": 0}).to_list(2000)
+    managed = _warn_big("managed_devices", await db.managed_devices.find({}, {"_id": 0}).to_list(None))
     # Mappa poll per chiave (cid:ip) per risolvere sys_name/hostname nel nome.
     poll_by_key = {}
     for _d in all_devices:
@@ -296,7 +381,7 @@ async def _compute_tv_dashboard():
         _agg = await db.alerts.aggregate([
             {"$match": {"status": "active"}},
             {"$group": {"_id": {"c": "$client_id", "s": "$severity"}, "n": {"$sum": 1}}},
-        ]).to_list(20000)
+        ]).to_list(None)
         for _row in _agg:
             _cid = _row["_id"].get("c")
             _sev = _row["_id"].get("s") or "low"
@@ -309,10 +394,19 @@ async def _compute_tv_dashboard():
         logger.debug(f"alert count aggregation failed: {_ae}")
 
     # Lista da mostrare: prima tutti i critici, poi high, infine un po' di medium.
-    _crit = await db.alerts.find({"status": "active", "severity": "critical"}, {"_id": 0}).sort("created_at", -1).to_list(300)
-    _high = await db.alerts.find({"status": "active", "severity": "high"}, {"_id": 0}).sort("created_at", -1).to_list(500)
-    _med = await db.alerts.find({"status": "active", "severity": "medium"}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    active_alerts_raw = _crit + _high + _med
+    # P1.22: i piu' recenti PER CLIENTE e severita' (prima: 300/500/200 globali → un cliente
+    # rumoroso faceva sparire gli alert degli altri).
+    _feed_groups = await db.alerts.aggregate([
+        {"$match": {"status": "active", "severity": {"$in": ["critical", "high", "medium"]}}},
+        {"$project": {"_id": 0, "id": 1, "severity": 1, "source_type": 1, "title": 1, "trap_type": 1, "value": 1,
+                      "message": 1, "description": 1, "device_name": 1, "device_ip": 1, "source_ip": 1,
+                      "device_id": 1, "client_id": 1, "created_at": 1}},
+        {"$sort": {"created_at": -1}},
+        {"$group": {"_id": {"c": "$client_id", "s": "$severity"}, "rows": {"$push": "$$ROOT"}}},
+        {"$project": {"rows": {"$slice": ["$rows", _TV_FEED_PER_CLIENT]}}},
+    ], allowDiskUse=True).to_list(None)
+    active_alerts_raw = [a for g in _feed_groups for a in g["rows"]]
+    active_alerts_raw.sort(key=lambda a: str(a.get("created_at") or ""), reverse=True)
     active_alerts_raw.sort(key=lambda a: severity_order.get(a.get("severity", "low"), 4))
 
     # Build device_id -> info map for enrichment
@@ -380,7 +474,7 @@ async def _compute_tv_dashboard():
 
     # 6. Printer status
     low_toner_printers = []
-    all_printers = await db.printer_status.find({}, {"_id": 0}).to_list(500)
+    all_printers = _warn_big("printer_status", await db.printer_status.find({}, {"_id": 0}).to_list(None))
     printers_online = sum(1 for p in all_printers if p.get("reachable"))
     printers_offline = len(all_printers) - printers_online
     for p in all_printers:
@@ -449,6 +543,11 @@ async def _compute_tv_dashboard():
     def _u_offline(u):
         return _status_map.get(_ukey(u)) == "offline"
 
+    # P1.22: i VITALI vengono dalla Panoramica (stesso calcolo, stessi numeri su tutte le pagine)
+    from routes.overview import overview_data
+    _ov = await overview_data()
+    _ov_vitals = {c.get("id"): (c.get("detail") or {}).get("vital_list") or [] for c in _ov.get("clients", [])}
+
     client_summaries = []
     all_offline_devices = []
     total_online = 0
@@ -515,7 +614,26 @@ async def _compute_tv_dashboard():
                 problem_devices.append(offline_dev)
                 all_offline_devices.append(offline_dev)
 
-        vital_down = [d for d in problem_devices if d.get("vital")]
+        _pd_by_ip = {u["device_ip"]: (u["pd"] or {}, u["md"] or {}) for u in client_units}
+
+        def _last_data(ip):
+            _pd, _md = _pd_by_ip.get(ip, ({}, {}))
+            return (_pd.get("unreachable_since") or _pd.get("last_ping_at") or _pd.get("last_poll")
+                    or _pd.get("last_seen") or _md.get("last_seen_at") or "")
+        _vl = _ov_vitals.get(cid, [])
+        vital_down, vital_nodata = [], []
+        for v in _vl:
+            if v.get("status") in ("online", "off"):  # "off" = VM spenta intenzionalmente: non e' un problema
+                continue
+            _ip = v.get("ip", "")
+            _last = _last_data(_ip)
+            row = {"ip": _ip, "name": _disp_name(cid, _ip) if _ip else v.get("name"), "client_name": client["name"],
+                   "client_id": cid, "vital": True, "device_type": v.get("type", ""), "status": v.get("status") or "unknown",
+                   "last_seen": _last, "last_data": _last}
+            if v.get("status") == "offline":
+                vital_down.append({**row, "down_since": _time_ago(_last) or "mai visto online"})
+            else:
+                vital_nodata.append({**row, "since": _time_ago(_last) or "mai ricevuti dati"})
 
         # Online devices list for this client (solo status == "online")
         online_devices = []
@@ -526,15 +644,9 @@ async def _compute_tv_dashboard():
 
         health = round((online / max(online + offline, 1)) * 100)
 
-        # Conteggio VITALI (per la vista mobile: metriche riferite ai soli vitali)
-        vital_total = 0
-        vital_online = 0
-        for u in client_units:
-            _md_u = u["md"] or {}
-            if (f"{cid}:{u['device_ip']}" in vital_map) or bool(_md_u.get("is_vital")):
-                vital_total += 1
-                if _u_online(u):
-                    vital_online += 1
+        # Conteggio VITALI: dalla Panoramica (fonte unica)
+        vital_total = len(_vl)
+        vital_online = sum(1 for v in _vl if v.get("status") == "online")
 
         # Hardware Health Matrix (rollup worst-of across iLO servers of this client)
         ilo_docs = [d for d in client_devices
@@ -560,6 +672,9 @@ async def _compute_tv_dashboard():
             "problem_devices": problem_devices[:8],
             "vital_down": vital_down[:12],
             "vital_down_count": len(vital_down),
+            "vital_total": vital_total,
+            "vital_online": vital_online,
+            "vital_nodata": vital_nodata,
             "online_devices": online_devices[:20],
             "printer_count": sum(1 for p in all_printers if p.get("client_id") == cid),
             "hardware_health": hw_health,
@@ -618,9 +733,9 @@ async def _compute_tv_dashboard():
         })
 
     # 11. WAN monitoring data (external probe results)
-    wan_diagnoses = await db.wan_client_diagnosis.find({}, {"_id": 0}).to_list(100)
+    wan_diagnoses = _warn_big("wan_client_diagnosis", await db.wan_client_diagnosis.find({}, {"_id": 0}).to_list(None))
     wan_diag_map = {d["client_id"]: d for d in wan_diagnoses}
-    wan_results = await db.wan_probe_results.find({}, {"_id": 0}).to_list(500)
+    wan_results = _warn_big("wan_probe_results", await db.wan_probe_results.find({}, {"_id": 0}).to_list(None))
     wan_by_client = {}
     for wr in wan_results:
         cid = wr.get("client_id", "")
@@ -645,7 +760,7 @@ async def _compute_tv_dashboard():
     # VM Backup mappato (es. Zitac → giambarinigroup.onmicrosoft.com).
     from backup_aggregation import build_backup_by_client
     backup_by_client = await build_backup_by_client(db)
-    backup_docs = await db.backup_status.find({}, {"_id": 0, "client_id": 1, "updated_at": 1}).to_list(500)
+    backup_docs = _warn_big("backup_status", await db.backup_status.find({}, {"_id": 0, "client_id": 1, "updated_at": 1}).to_list(None))
     backup_updated_map = {b.get("client_id"): b.get("updated_at", "") for b in backup_docs}
     for cs in client_summaries:
         cid = cs["id"]
@@ -732,9 +847,17 @@ async def _compute_tv_dashboard():
         "investigating": bool(a.get("investigating")),
     } for a in rogue_rows]
 
+    _vt = sum(c["vital_total"] for c in client_summaries)
     return {
         "timestamp": now_iso,
         "global_stats": {
+            "vital_total": _vt,
+            "vital_online": sum(c["vital_online"] for c in client_summaries),
+            "vital_down": sum(c["vital_down_count"] for c in client_summaries),
+            "vital_nodata": sum(len(c["vital_nodata"]) for c in client_summaries),
+            "sites_offline": sum(1 for c in client_summaries
+                                 if any(w.get("status") == "offline" for w in c.get("wan_targets") or [])),
+            "clients_backup_ko": sum(1 for c in client_summaries if (c.get("backup") or {}).get("failed")),
             "total_clients": len(clients_raw),
             "total_devices": total_devices_count,
             "total_online": total_online,
@@ -769,7 +892,7 @@ async def _compute_tv_dashboard():
 
 
 @router.get("/clients/{client_id}/hardware-health")
-async def client_hardware_health(client_id: str):
+async def client_hardware_health(client_id: str, _access: dict = Depends(require_tv_access)):
     """Aggregate hardware Health Matrix for all iLO servers of a client.
     Returns {subsystems, ilo_server_count, per_device[]}. No auth (same as TV board)."""
     docs = await db.device_poll_status.find(
@@ -782,7 +905,7 @@ async def client_hardware_health(client_id: str):
             ],
         },
         {"_id": 0}
-    ).to_list(100)
+    ).to_list(None)
     per_device = []
     all_subs = []
     for d in docs:

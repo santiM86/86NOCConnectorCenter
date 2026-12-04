@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import silent_errors
 """
 Alert Filter — Per-device alert silencing
 =========================================
@@ -237,8 +238,8 @@ async def touch_alert(db, query: dict) -> None:
     try:
         await db.alerts.update_many({**query, "status": "active"},
                                     {"$set": {"last_seen_at": datetime.now(timezone.utc).isoformat()}})
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as _se:  # noqa: BLE001
+        silent_errors.note("alert_filter.touch_alert", _se)
 
 
 async def insert_alert_if_emit(db, alert_doc: dict, force: bool = False) -> bool:
@@ -268,16 +269,16 @@ async def insert_alert_if_emit(db, alert_doc: dict, force: bool = False) -> bool
             from alert_rules import suppressed_by_parent
             if await suppressed_by_parent(alert_doc):
                 return False
-        except Exception:
-            pass
+        except Exception as _se:
+            silent_errors.note("alert_filter.insert_alert_if_emit", _se)
     # Finestra di manutenzione attiva → non creare l'alert (device o cliente).
     if not force and cid:
         try:
             from maintenance_gate import is_in_maintenance
             if await is_in_maintenance(db, cid, ip):
                 return False
-        except Exception:
-            pass
+        except Exception as _se:
+            silent_errors.note("alert_filter.insert_alert_if_emit", _se)
     await db.alerts.insert_one(alert_doc)
     return True
 

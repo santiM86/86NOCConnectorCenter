@@ -26,12 +26,12 @@ async def _fail_notify(db, run: dict) -> None:
     try:
         from deps import notification_service
         from notifications import NotificationChannel, NotificationPriority
-        admins = [u["email"] async for u in db.users.find({"role": "admin", "is_active": {"$ne": False}},
-                                                          {"_id": 0, "email": 1}) if u.get("email")]
+        admins = await notification_service.admin_recipients()
         res = await notification_service.send_notification(
             channels=[NotificationChannel.EMAIL], title="ARGUS: prova allarme FALLITA", message=msg,
             priority=NotificationPriority.CRITICAL, recipients=admins)
-        run["email"] = {"recipients": len(admins), "result": str(res)[:300]}
+        em = (res or {}).get("email") or {}
+        run["email"] = {"recipients": len(admins), "success": bool(em.get("success")), "error": em.get("error")}
     except Exception as e:  # noqa: BLE001
         run["email"] = {"error": str(e)[:200]}
 

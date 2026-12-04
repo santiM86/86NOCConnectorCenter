@@ -1,5 +1,6 @@
 """Connector watchdog — detects connectors that stopped sending heartbeats and generates alerts."""
 import logging
+import silent_errors
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
@@ -82,8 +83,8 @@ class ConnectorWatchdog:
                                 }}
                             )
                             logger.warning(f"Update force timed out on {c.get('hostname', client_id)}")
-                    except Exception:
-                        pass
+                    except Exception as _se:
+                        silent_errors.note("connector_watchdog.check_all_connectors", _se)
 
                 hostname = c.get("hostname") or c.get("connector_hostname") or "unknown"
                 client_name = c.get("client_name") or client_id[:8]
@@ -92,7 +93,8 @@ class ConnectorWatchdog:
                     continue
                 try:
                     last_seen = datetime.fromisoformat(last_seen_raw.replace("Z", "+00:00"))
-                except Exception:
+                except Exception as _se:
+                    silent_errors.note("connector_watchdog.check_all_connectors", _se)
                     continue
                 elapsed = (now - last_seen).total_seconds()
                 is_offline = last_seen < threshold
@@ -137,8 +139,8 @@ class ConnectorWatchdog:
                     try:
                         import webpush as _wp
                         await _wp.notify_new_alert(self.db, alert_doc)
-                    except Exception:
-                        pass
+                    except Exception as _se:
+                        silent_errors.note("connector_watchdog.check_all_connectors", _se)
                     # Telegram ISTANTANEO: connettore offline = perdita totale
                     # visibilità sito. "OFFLINE" è già keyword instant (bypassa quiet hours).
                     try:
@@ -165,6 +167,7 @@ class ConnectorWatchdog:
                                 message=alert_doc["message"],
                                 priority=NotificationPriority.CRITICAL,
                                 alert_id=alert_doc["id"],
+                                recipients=await self.notification_service.admin_recipients(),
                             )
                         except Exception as e:
                             logger.warning(f"Notification send failed: {e}")
@@ -289,8 +292,8 @@ class ConnectorWatchdog:
                     try:
                         import webpush as _wp
                         await _wp.notify_new_alert(self.db, alert_doc)
-                    except Exception:
-                        pass
+                    except Exception as _se:
+                        silent_errors.note("connector_watchdog.check_all_agents", _se)
                     try:
                         from alert_engine import notify_alert_telegram
                         alert_doc["instant"] = True
@@ -306,6 +309,7 @@ class ConnectorWatchdog:
                                 message=alert_doc["message"],
                                 priority=NotificationPriority.CRITICAL,
                                 alert_id=alert_doc["id"],
+                                recipients=await self.notification_service.admin_recipients(),
                             )
                         except Exception as e:
                             logger.warning(f"Agent notification send failed: {e}")

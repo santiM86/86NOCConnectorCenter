@@ -1,0 +1,26 @@
+{
+  "summary": "Ho fatto un test end-to-end del frontend per la protezione con chiave TV P0.5, usando contesti browser separati (TV appena aperta senza dati, admin, TV con chiave). Tutti e 5 gli scenari richiesti sono passati: /tv senza chiave mostra tv-auth-error; manage-tv-keys-btn porta a /settings/tv-keys; la creazione mostra l'URL <origin>/tv?key=tv_... e una nuova riga in elenco; in un contesto pulito la TV aperta da quell'URL mostra i dati, salva la chiave in localStorage argus_tv_key e toglie key= dall'indirizzo; ricaricando /tv senza chiave la dashboard si vede ancora; dopo la revoca la riga mostra tv-key-revoked-<id> e la TV aperta passa a tv-auth-error entro circa 5s; l'admin loggato che apre /tv senza chiave vede la dashboard e resta loggato.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/settings/tv-keys", "issues": ["Quando ci si arriva da manage-tv-keys-btn la pagina conserva lo scroll di Impostazioni: sono nascosti il titolo e il pulsante Indietro, e la barra laterale è scrollata. Probabilmente il contenitore di scroll non viene riportato in cima quando cambia la route (minore)."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "(Minore) Riportare in cima lo scroll quando si apre /settings/tv-keys.",
+    "(Opzionale) Le chiavi revocate restano per sempre in elenco: valutare un pulsante per eliminarle o un filtro per nasconderle."
+  ],
+  "critical_code_review_comments": [
+    "TvDashboardPage: la chiamata load è definita dopo useEffect e gira con setInterval ogni 5s. Va bene, ma un errore non-401 (es. 500 o problema di rete) non mostra niente a schermo: la TV resta sui dati vecchi senza un indicatore di dati non aggiornati.",
+    "require_tv_access: se c'è una chiave non valida insieme a un Bearer valido, si passa correttamente all'autenticazione utente. Verificato: l'admin non viene disconnesso."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "non testato (solo frontend, come richiesto)", "frontend": "100% (5/5 scenari)"},
+  "seed_data_creation": "Ho creato una chiave TV TEST_TV_QA (id f9bdd4e2-300a-453f-974c-2f2a41897c3d) e l'ho revocata durante il test. Resta come riga revocata perché nell'interfaccia non c'è un endpoint per eliminarla.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login admin via API: login -> verify-2fa con pyotp sul secret NMHDJNO53WLTOSREUXWERE6FDH5TAKC3, poi inserire noc_token/noc_refresh_token in localStorage. La TV usa la chiave in localStorage argus_tv_key e l'header X-TV-Key; poll ogni 5s."
+}
