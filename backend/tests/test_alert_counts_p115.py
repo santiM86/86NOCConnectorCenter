@@ -34,8 +34,12 @@ async def main():
         ok += 1
         print(f"1. /api/alerts/count: {c['total']} (50 critici) OK")
 
-        page2 = await al.get_alerts(status="active", client_id=CID, limit=100, skip=100, current_user=ADMIN)
-        assert len(page2) == 100, len(page2)
+        ids = set()
+        for sk in range(0, 1000, 100):
+            pg = await al.get_alerts(status="active", client_id=CID, sort_by="severity", limit=100, skip=sk, current_user=ADMIN)
+            assert len(pg) == 100, len(pg)
+            ids |= {a.id for a in pg}
+        assert len(ids) == 1000, f"pagine con doppioni: {len(ids)} id unici su 1000"
         ok += 1
         print("2. lista paginata (skip/limit 100) OK")
 

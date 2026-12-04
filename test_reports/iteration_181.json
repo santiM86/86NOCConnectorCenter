@@ -1,0 +1,34 @@
+{
+  "summary": "P1.15 frontend test (1920x1080, admin + 2FA via token injection) with 1250 temporary active alerts for 86BIT_Office (client active total 1253, 32 critical). Client page: KPI 'Alert' shows 1253 with sub '32 critici', tab 'Alert (1253)', 'ALERT ATTIVI (1253)', client-alerts-count '1253 alert · mostrati 100' then 'mostrati 200' after client-alerts-load-more. /alerts: no filter '2233 alert · caricati 500'; status Attivo '1253 alert · caricati 500' -> 1000 -> 1253 (button hidden at the end, 1253 unique rows); Attivo+Critico '32 alert · caricati 32'. All counters work. BUG: the client Alerts tab pagination (sort_by=severity + skip) is unstable and returns duplicate rows while skipping others.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/alerts?sort_by=severity&skip=N", "issue": "The aggregation $sort {_sev:1, created_at:-1} has no unique tiebreaker. When alerts share severity and created_at, the order between $skip pages is not deterministic. Reading 13 pages of 100 for 86BIT_Office (1253 active) returned 1253 rows but only 705 unique ids, so duplicates appear in the UI (for example 'TEST P115 97' showed twice after 'Carica altri 100') and other alerts can never be reached. Fix: add a tiebreaker such as {'_sev':1,'created_at':-1,'id':1} (or _id).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/alerts (default find path)", "issue": ".sort('created_at',-1).skip() has no tiebreaker either. It gave 1253/1253 unique in this test, but that is luck. Add ('id',1) as a secondary sort key for stable pagination."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ClientOverviewPage AlertsTab loadMore", "issue": "Duplicate rows after loading more, caused by the backend sort above. The frontend could also dedupe by id when appending.", "selector": "[data-testid='client-alerts-load-more']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Add a unique tiebreaker (id) to the $sort in the get_alerts sort_by=severity pipeline and to the default find().sort()",
+    "Optional: in the AlertsTab/AlertsPage loadMore, dedupe appended alerts by id",
+    "Note: the PREPARAZIONE/PULIZIA one-liners in the briefing fail with motor ('a coroutine was expected, got Future'). Wrap the call in an async def."
+  ],
+  "critical_code_review_comments": [
+    "routes/alerts.py get_alerts: the pagination sort is not deterministic (see the critical issue)",
+    "count_alerts maps a null severity to 'low' and overwrites an existing 'low' bucket ({r['_id'] or 'low': n}), so by_severity.low can be wrong when both null and 'low' exist. Use by[k] = by.get(k,0)+n."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "n/a (frontend only)", "frontend": "90% - all counters and load-more buttons work; client tab pagination returns duplicates"},
+  "seed_data_creation": "1250 alerts (source_type=test_p115, id p115ui-*) inserted and then deleted (deleted_count=1250, verified 0 left). Client 86BIT_Office back to 270 total / 3 active.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: POST /api/auth/login + /api/auth/verify-2fa (pyotp), set localStorage noc_token on /login after networkidle, then goto. To check pagination stability, fetch /api/alerts?client_id=da3d6e40-...&status=active&sort_by=severity&limit=100&skip=k*100 and compare unique ids against the total. Seeding must run inside an async def (motor)."
+}

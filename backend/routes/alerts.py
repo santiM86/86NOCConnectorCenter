@@ -154,14 +154,14 @@ async def get_alerts(
                 {"case": {"$eq": ["$severity", "high"]}, "then": 1},
                 {"case": {"$eq": ["$severity", "medium"]}, "then": 2},
             ], "default": 3}}}},
-            {"$sort": {"_sev": 1, "created_at": -1}},
+            {"$sort": {"_sev": 1, "created_at": -1, "id": 1}},  # id: ordine stabile per la paginazione
             {"$skip": skip},
             {"$limit": limit},
             {"$project": {"_id": 0, "_sev": 0}},
         ]
         alerts = await db.alerts.aggregate(pipeline).to_list(limit)
     else:
-        alerts = await db.alerts.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).to_list(limit)
+        alerts = await db.alerts.find(query, {"_id": 0}).sort([("created_at", -1), ("id", 1)]).skip(skip).to_list(limit)
     for a in alerts:
         if a.get("status") == "resolved" and not a.get("resolution_reason"):
             a["resolution_reason"] = derive_resolution_reason(a)

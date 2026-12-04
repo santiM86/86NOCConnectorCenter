@@ -81,7 +81,7 @@ export default function AlertsPage() {
       const params = alertParams();
       params.append("skip", String(alerts.length));
       const { data } = await axios.get(`${API}/alerts?${params.toString()}`);
-      setAlerts(a => [...a, ...(data || [])]);
+      setAlerts(a => { const seen = new Set(a.map(x => x.id)); return [...a, ...(data || []).filter(x => !seen.has(x.id))]; });
     } catch { toast.error("Errore nel caricamento alert"); } finally { setLoadingMore(false); }
   };
 

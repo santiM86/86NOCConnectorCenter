@@ -10078,3 +10078,8 @@ Health null è normale HPE (usa i sottosistemi).
 ##   cd /home/arslan/86NOCConnectorCenter/backend && set -a && . ./.env && set +a && venv/bin/python scripts/cleanup_vmbackup_p127.py [--apply]
 ##   cd /home/arslan/86NOCConnectorCenter/backend && set -a && . ./.env && set +a && mongosh "$MONGO_URL/$DB_NAME" --quiet --file scripts/p127_count.mongosh.js
 ## P1.27 CONFERMATO. Coda: P1.13 -> P1.14 (comandi sola lettura) -> P1.15 -> P1.16 -> P1.17 -> P1.18, "pronto per salvare" ogni 2-3 punti.
+
+## P1.13 implementato: connector_watchdog: clienti con Agent v4 -> niente CONNETTORE OFFLINE v3 (chiusi superseded_by_agent), clienti cancellati -> alert sonda chiusi client_removed (connector e agent). Dispositivi gia' "senza dati" e nessun alert per device con sonda giu' (verificato). Test tests/test_no_probe_p113.py 4/4.
+## P1.14: SOLO comando sola lettura scripts/p113_p114_count.mongosh.js (anche impatto P1.13). In attesa output produzione prima di correggere. Preview: datto_sync_stale/recovery 20/20 chiusi <10 min in 24h (rumore).
+## P1.15 implementato: GET /api/alerts/count (total, by_severity), /api/alerts skip + sort stabile (id); overview conteggi alert via aggregazione (prima to_list(10000)) + dettaglio 5 per cliente; ClientOverviewPage usa conteggio (KPI/tab/Alert Attivi) e tab Alert 100 + "Carica altri 100"; AlertsPage "N alert · caricati M" + "Carica altri 500". Test tests/test_alert_counts_p115.py 4/4; testing agent iteration_181 (doppioni paginazione corretti dopo).
+## PRONTO PER SALVARE: P1.13 + P1.15 (+ comandi P1.14). Poi P1.16, P1.17, P1.18 (KEV).
