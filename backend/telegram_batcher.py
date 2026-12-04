@@ -130,6 +130,8 @@ async def autodelete_resolved(db) -> int:
         if mins <= 0:
             return 0
         cutoff = _now() - timedelta(minutes=mins)
+        # Un alert rientrato puo' essere riaperto entro reopen_window_minutes (P1.3): il messaggio resta finche' non scade.
+        alert_cutoff = _now() - timedelta(minutes=max(mins, int(cfg.get("reopen_window_minutes") or 0)))
         # Telegram: il bot può cancellare solo entro 48h
         too_old = (_now() - timedelta(hours=47)).isoformat()
         msgs = await db.telegram_messages.find({"deleted": False, "sent_at": {"$gte": too_old}}, {"_id": 0}).to_list(2000)
@@ -148,7 +150,7 @@ async def autodelete_resolved(db) -> int:
                 if all(d.get("status") == "resolved" for d in docs):
                     last = max((d.get("resolved_at") or "") for d in docs)
                     try:
-                        ok_to_delete = datetime.fromisoformat(last) <= cutoff
+                        ok_to_delete = datetime.fromisoformat(last) <= alert_cutoff
                     except ValueError:
                         ok_to_delete = False
             if not ok_to_delete:

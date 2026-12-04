@@ -52,6 +52,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # Dispositivi vitali offline
     "vital_warn_minutes": 3,
     "vital_crit_minutes": 10,
+    # Anti-flapping (P1.3): cicli OK consecutivi prima di risolvere; ricaduta entro N min → riapre senza Telegram
+    "recovery_ok_cycles": 3,
+    "reopen_window_minutes": 15,
     # Datto RMM
     "datto_enabled": True,
     "datto_server_offline_hours": 1,     # server Datto offline > 1h -> high
@@ -1038,6 +1041,58 @@ async def maybe_promote_fusion_v2(db, cfg: Dict[str, Any]) -> bool:
     return True
 
 
+def _ok_observation(pd: Optional[Dict[str, Any]], now: datetime) -> str:
+    """Chiave di un ciclo OK: timestamp del poll se fresco (un poll ripetuto non conta due volte), altrimenti il run."""
+    ts = (pd or {}).get("last_ping_at") or (pd or {}).get("last_poll")
+    lp = _parse_dt(ts)
+    if lp and (now - lp).total_seconds() <= VITAL_L2_FRESH_SECONDS:
+        return str(ts)
+    return now.isoformat()
+
+
+async def _vital_recovery_step(db, cfg, state, key, obs, now, rec) -> Optional[str]:
+    """Isteresi di rientro (P1.3). Ritorna l'alert_id ancora in attesa dei cicli OK, altrimenti None."""
+    aid = state.get("alert_id")
+    if state.get("recovered_at"):
+        rec_at = _parse_dt(state["recovered_at"]) or now
+        if (now - rec_at).total_seconds() / 60.0 > float(cfg.get("reopen_window_minutes", 15)):
+            await db.vital_offline_state.delete_one(key)
+        return None
+    if not aid:
+        await db.vital_offline_state.delete_one(key)
+        return None
+    n_ok = int(state.get("ok_cycles") or 0) + (0 if obs == state.get("last_ok_obs") else 1)
+    if n_ok < int(cfg.get("recovery_ok_cycles", 3)):
+        await db.vital_offline_state.update_one(key, {"$set": {"ok_cycles": n_ok, "last_ok_obs": obs}})
+        return aid
+    await db.alerts.update_one({"id": aid, "status": "active"},
+        {"$set": {"status": "resolved", "resolved_at": now.isoformat(), "resolution_reason": "recovered"}})
+    if state.get("level", 0) >= 1 and cfg.get("auto_recovery") and not state.get("reopened"):
+        await _emit_recovery_notice(db, cfg, rec)
+    await db.vital_offline_state.update_one(key, {"$set": {"recovered_at": now.isoformat(), "ok_cycles": 0, "last_ok_obs": None}})
+    return None
+
+
+async def _vital_reopen(db, cfg, state, key, now) -> bool:
+    """Ricaduta entro reopen_window_minutes dal rientro: riapre l'alert esistente (niente nuovo Telegram)."""
+    rec_at = _parse_dt(state.get("recovered_at")) or now
+    within = (now - rec_at).total_seconds() / 60.0 <= float(cfg.get("reopen_window_minutes", 15))
+    aid = state.get("alert_id")
+    if within and aid:
+        r = await db.alerts.update_one(
+            {"id": aid, "status": "resolved", "resolution_reason": "recovered"},
+            {"$set": {"status": "active", "resolved_at": None, "resolution_reason": None,
+                      "last_reopened_at": now.isoformat()}, "$inc": {"reopened_count": 1}})
+        if r.modified_count:
+            await db.vital_offline_state.update_one(key, {"$set": {
+                "recovered_at": None, "reopened": True, "ok_cycles": 0, "last_ok_obs": None,
+                "level": max(1, int(state.get("level") or 0))}})
+            logger.info("[corr] %s: ricaduta entro la finestra → alert %s riaperto (no Telegram)", key.get("ip"), aid)
+            return True
+    await db.vital_offline_state.delete_one(key)
+    return False
+
+
 async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
     """Correlation-based watchdog: incrocia PING+DATTO+L2+WAN+iLO per dedurre
     la causa reale ed evitare falsi positivi. Con soppressione topologica
@@ -1289,20 +1344,15 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
         cfg = await _resolve_client_config(db, cfg_global, cid)
         state = await db.vital_offline_state.find_one({"client_id": cid, "ip": ip})
 
-        # UP → risolvi eventuale stato "down" + recovery
+        # UP → risolvi eventuale stato "down" + recovery (dopo N cicli OK consecutivi)
         if v["up"]:
+            pending_aid = None
             if state:
-                aid = state.get("alert_id")
-                if aid:
-                    await db.alerts.update_one({"id": aid},
-                        {"$set": {"status": "resolved", "resolved_at": now.isoformat(), "resolution_reason": "recovered"}})
-                if state.get("level", 0) >= 1 and cfg.get("auto_recovery"):
-                    rec = _mk_alert(cid, cname, dev_name, ip, dev_type, "low",
-                        "device_recovery", f"ONLINE (ripristinato): {dev_name}",
-                        f"'{dev_name}' ({ip}) del cliente {cname} e' tornato raggiungibile.")
-                    await _emit_recovery_notice(db, cfg, rec)
-                    actions += 1
-                await db.vital_offline_state.delete_one({"client_id": cid, "ip": ip})
+                rec = _mk_alert(cid, cname, dev_name, ip, dev_type, "low",
+                    "device_recovery", f"ONLINE (ripristinato): {dev_name}",
+                    f"'{dev_name}' ({ip}) del cliente {cname} e' tornato raggiungibile.")
+                pending_aid = await _vital_recovery_step(db, cfg, state, {"client_id": cid, "ip": ip},
+                                                         _ok_observation(poll_by_ip.get(ip), now), now, rec)
 
             # Alert INFORMATIVO (up ma anomalo, es. agent Datto KO): dedup, no escalation
             info_src = f"corr_{v['root_cause']}"
@@ -1318,9 +1368,11 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
                     actions += 1
             else:
                 # non piu' anomalo → risolvi eventuali info corr_* attivi del device
+                q_info = {"client_id": cid, "device_ip": ip, "source_type": {"$regex": "^corr_"}, "status": "active"}
+                if pending_aid:
+                    q_info["id"] = {"$ne": pending_aid}  # alert down in attesa dei cicli OK
                 await db.alerts.update_many(
-                    {"client_id": cid, "device_ip": ip,
-                     "source_type": {"$regex": "^corr_"}, "status": "active"},
+                    q_info,
                     {"$set": {"status": "resolved", "resolved_at": now.isoformat(), "resolution_reason": "recovered"}})
             continue
 
@@ -1330,6 +1382,16 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
         # Soppressione topologica: non creare alert figli
         if _is_suppressed(md, fam):
             continue
+
+        # DOWN alertable — ricaduta entro la finestra → riapre lo stesso alert, senza Telegram
+        if state and state.get("recovered_at"):
+            if await _vital_reopen(db, cfg, state, {"client_id": cid, "ip": ip}, now):
+                actions += 1
+                continue
+            state = None
+        elif state and state.get("ok_cycles"):
+            await db.vital_offline_state.update_one({"client_id": cid, "ip": ip},
+                                                    {"$set": {"ok_cycles": 0, "last_ok_obs": None}})
 
         # DOWN alertable — gestione stato + gate temporale/confidenza
         if not state:

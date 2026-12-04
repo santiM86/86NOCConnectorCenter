@@ -10004,3 +10004,9 @@ Health null è normale HPE (usa i sottosistemi).
 
 ## P1.2 (in attesa conferma) — icmp_always_filtered su managed_devices; gather_signals lo espone; verdict_server ramo 1.8 icmp_filtered_configured; verdict_generic + Datto online; _vital_direct_down ignora ping se flag; PUT/GET /api/devices/by-ip/{ip}/icmp-filtered; IcmpFilteredToggle in DeviceInfoCard; pulsante mark-icmp-filtered-btn in AlertsPage su corr_icmp_filtered*. Test tests/test_icmp_always_filtered_p12.py 7/7 (4 falliscono prima). UI testata iteration_171.
 ## CODA brief: P1.3 → P1.9 (leader lock Mongo + comando systemctl cat) → P1.10 (igiene: prima lista source_type ricontrollabili/no) → P1.11 (mongosh read-only alert attivi per source_type/severity + max 1 attivo per client,device,source_type) → P1.12 (backup KO: solo ultimo esito per job) → P1.13 (cliente senza sonda: device sconosciuti, un alert connettore) → P1.14 (mongosh: risolti 24h <10min per source_type). P0.1 in attesa output comandi salt (NON toccare file salt).
+
+## P1.2 CONFERMATO.
+## CODA: P1.15 (dopo P1.14) suggerimento automatico ICMP filtrato: server che in 30gg non hanno mai risposto al ping ma MAC sempre vivo o Datto online -> SOLO proposta in pagina admin, MAI attivazione automatica.
+## P1.3 in corso (flapping).
+
+## P1.3 (in attesa conferma): alert_engine recovery_ok_cycles=3, reopen_window_minutes=15; _ok_observation/_vital_recovery_step/_vital_reopen in run_vital_watchdog; telegram_batcher autodelete attende max(autodelete, reopen window). Test tests/test_flapping_p13.py 6/6 (fallisce prima). Fuori scope: connector_offline in routes/connector.py (risoluzione immediata) — chiesto all utente.
