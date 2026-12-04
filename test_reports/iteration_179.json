@@ -1,0 +1,28 @@
+{
+  "summary": "Frontend P1.25 verification (UI, Playwright 1920x1080, admin via API login+2FA, token injected in localStorage). ALL requested checks PASS: (1) Client 86BIT_Office: PC-MARIO 10.10.41.50 badge 'SENZA DATI' orange rgb(255,149,0) in Panoramica, Vitali raggruppata and Tabella views; no STALE/OFFLINE word on device badges (Tutti 40 view: 40 SENZA DATI, 0 OFFLINE, 0 STALE). Salute Vitali: 0 online / 0 offline / 4 senza dati = exactly the 4 vital badges SENZA DATI. (2) Dashboard '/' table: pill '4 SENZA DATI / 4', no STALE. (3) /clients/<id> -> redirected to /client/<id>, client page rendered. (4) /pagina-inesistente-xyz shows not-found-page with path, home link goes to '/'. (5) TV with 20 demo clients: compact grid active; SONDA OFFLINE rows have class 'tvb-row nodata' color #fdba74; sonda-only cards 'tvb-card nodata' with orange border rgb(249,115,22), no yellow (warn) cards; compact .tvb-row-txt nowrap/overflow hidden/ellipsis, single-line height 27px, 'SEDE OFFLINE · Fibra' truncated with '…'. Demo data cleaned with seed_tv_demo.py --clean (db.clients back to 1).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "ClientOverviewPage KPI strip", "issues": ["Tile DISPOSITIVI shows '0/15 · 15 offline' while every device badge and Salute Vitali say 'senza dati' (0 offline). The KPI tile still uses the old offline calculation, so the page contradicts itself."]},
+      {"screen": "ClientOverviewPage / Dashboard", "issues": ["Tile CONNETTORE shows ONLINE (last contact 09/05/2026), but the dashboard pill says 'NO SONDA' and the banner says 'NESSUN agent v4 LIVE'. The connector status signals disagree (this may predate P1.25)."]},
+      {"screen": "TV compact cards", "issues": ["At 1920 with 6 columns, 'SEDE OFFLINE · Fibra' is cut to 'SEDE OFFLINE …', so the WAN name never shows. This is the behaviour you asked for, but consider a shorter label (e.g. 'SEDE GIÙ · Fibra') or a smaller font so the line name stays visible."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional: make the DISPOSITIVI KPI tile on ClientOverviewPage use the resolve_device_statuses counts, so it says 'senza dati' and not '15 offline'",
+    "Optional: line up the CONNETTORE tile with the NO SONDA / no-agent-live signals"
+  ],
+  "critical_code_review_comments": [
+    "ClientOverviewPage.js is several thousand lines (well over 700). It should be split into smaller files.",
+    "ClientOverviewPage.js line 104 defines a second local STATUS_COLOR without a 'stale' key. Any component that uses it shows stale as #555 grey instead of orange."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "100% (5/5 requested scenarios)"},
+  "seed_data_creation": "Ran seed_tv_demo.py 20, then seed_tv_demo.py --clean (verified db.clients count=1). No other data created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: POST /api/auth/login then /api/auth/verify-2fa with pyotp code. Set localStorage noc_token and noc_refresh_token on /login, wait 1.5s, then goto with wait_until=domcontentloaded (an immediate goto gives ERR_ABORTED). Vitali tab text 'Dispositivi Vitali (4)'. View toggle '📊 Tabella'. TV /tv works with the logged-in admin; click tv-audio-off-banner."
+}

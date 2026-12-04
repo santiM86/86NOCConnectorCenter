@@ -219,7 +219,8 @@ export default function ClientOverviewPage() {
   const endpointList = realDevices.filter(d => ENDPOINT_MACROS.includes(macroOf(d)));
   const infraDevices = realDevices.filter(d => !ENDPOINT_MACROS.includes(macroOf(d)));
   const infraOnline = infraDevices.filter(d => d.status === "online").length;
-  const infraOffline = infraDevices.length - infraOnline;
+  const infraOffline = infraDevices.filter(d => d.status === "offline").length;
+  const infraNoData = infraDevices.filter(d => d.status === "stale").length;
   const endpointOnline = endpointList.filter(d => d.status === "online").length;
   // Tab "Stampanti" = unione di /api/printers (con telemetria toner) + managed_devices con
   // device_type=printer. Match per IP — se entrambi presenti i toner della /api/printers
@@ -428,7 +429,7 @@ export default function ClientOverviewPage() {
 
       {/* Quick Stats */}
       <div className="grid grid-cols-2 md:grid-cols-7 gap-2 mb-4">
-        <StatBox label="Dispositivi" value={`${infraOnline}/${infraDevices.length}`} color={infraOffline > 0 ? "#FF9500" : "#34C759"} sub={infraOffline > 0 ? `${infraOffline} offline` : "Infrastruttura OK"} />
+        <StatBox label="Dispositivi" value={`${infraOnline}/${infraDevices.length}`} color={infraOnline < infraDevices.length ? "#FF9500" : "#34C759"} sub={[infraOffline ? `${infraOffline} offline` : null, infraNoData ? `${infraNoData} senza dati` : null].filter(Boolean).join(" · ") || (infraOnline === infraDevices.length ? "Infrastruttura OK" : "")} />
         <StatBox label="Endpoints" value={endpointList.length > 0 ? `${endpointOnline}/${endpointList.length}` : "—"} color={endpointList.length === 0 ? "#555" : "#3B82F6"} sub={endpointList.length > 0 ? "PC / Mobile / IoT" : "nessuno"} />
         <StatBox label="WAN" value={wanTargets.length > 0 ? (wanTargets.every(t => ["online", "filtered", "degraded"].includes(t.result?.status)) ? "OK" : "ALERT") : "N/C"} color={wanTargets.length === 0 ? "#555" : (wanTargets.every(t => ["online", "filtered", "degraded"].includes(t.result?.status)) ? "#34C759" : "#FF3B30")} sub={wanTargets[0]?.result?.ping?.latency_ms ? `${wanTargets[0].result.ping.latency_ms}ms` : ""} />
         <StatBox label="Alert" value={alerts.length} color={criticalAlerts > 0 ? "#FF3B30" : alerts.length > 0 ? "#FF9500" : "#34C759"} sub={criticalAlerts > 0 ? `${criticalAlerts} critici` : "Nessun critico"} />
