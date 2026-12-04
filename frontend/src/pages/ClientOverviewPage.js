@@ -68,6 +68,7 @@ export default function ClientOverviewPage() {
   const [backupSummary, setBackupSummary] = useState({ m365: null, vm: null });
   const [connector, setConnector] = useState(null);
   const [connOnline, setConnOnline] = useState(null);
+  const [alertCount, setAlertCount] = useState(null);
   const [iloHealth, setIloHealth] = useState([]);
   // v3.8.41 watchdog: stato lan-scan per banner "Scanner inattivo"
   const [scanHealth, setScanHealth] = useState({ connectors: [], any_stale: false });
@@ -105,12 +106,14 @@ export default function ClientOverviewPage() {
   const STATUS_COLOR = { online: "#34C759", offline: "#FF3B30", active: "#FFCC00", degraded: "#FF9500", unknown: "#555" };
   const fetchAll = useCallback(async () => {
     try {
-      const [clientRes, devRes, wanRes, alertRes] = await Promise.allSettled([
+      const [clientRes, devRes, wanRes, alertRes, countRes] = await Promise.allSettled([
         axios.get(`${API}/clients/${clientId}`, { timeout: 30000 }),
         axios.get(`${API}/devices?client_id=${clientId}`, { timeout: 30000 }),
         axios.get(`${API}/external-monitor/status`, { timeout: 30000 }),
-        axios.get(`${API}/alerts?client_id=${clientId}&status=active&sort_by=severity&limit=1000`, { timeout: 30000 }),
+        axios.get(`${API}/alerts?client_id=${clientId}&status=active&sort_by=severity&limit=100`, { timeout: 30000 }),
+        axios.get(`${API}/alerts/count?client_id=${clientId}&status=active`, { timeout: 30000 }),
       ]);
+      if (countRes.status === "fulfilled") setAlertCount(countRes.value.data);
       if (clientRes.status === "fulfilled") setClient(clientRes.value.data);
       if (devRes.status === "fulfilled") setDevices(devRes.value.data || []);
       if (wanRes.status === "fulfilled") {
@@ -191,7 +194,9 @@ export default function ClientOverviewPage() {
   // v3.8.40: offlineDevices conta solo "veri" device (esclusi multicast/broadcast)
   const realDevicesCount = devices.filter(d => !/^(22[4-9]|23\d|255)\./.test(d.ip_address || "")).length;
   const offlineDevices = realDevicesCount - onlineDevices;
-  const criticalAlerts = alerts.filter(a => a.severity === "critical").length;
+  // P1.15: numeri veri dal conteggio (la lista ne carica solo 100 alla volta)
+  const alertTotal = alertCount?.total ?? alerts.length;
+  const criticalAlerts = alertCount?.by_severity?.critical ?? alerts.filter(a => a.severity === "critical").length;
   // v3.8.20 + 2026-02-13 UNIFIED: classificazione macroaree (PC, VoIP, Mobile,
   // ecc.) per i device. Estratta in `utils/deviceCategory.js` per essere usata
   // identica anche dalla pagina Dispositivi (allineamento Panoramica/Dispositivi).
@@ -275,7 +280,7 @@ export default function ClientOverviewPage() {
     { id: "servers", label: `Server (${iloHealth.length})`, icon: Cpu },
     ...(iloRealServers.length > 0 ? [{ id: "ilo", label: `iLO (${iloRealServers.length})`, icon: HardDrives }] : []),
     { id: "wan", label: `WAN (${wanTargets.length})`, icon: Globe },
-    { id: "alerts", label: `Alert (${alerts.length})`, icon: Bell },
+    { id: "alerts", label: `Alert (${alertTotal})`, icon: Bell },
     { id: "printers", label: `Stampanti (${mergedPrinters.length})`, icon: Printer },
     { id: "backup", label: `Backup${(() => { const t = (backupSummary.m365?.totals?.total_items || 0) + (backupSummary.vm?.totals?.vms_total || 0) + backups.length; return t > 0 ? ` (${t})` : ""; })()}`, icon: Database },
     { id: "discovery", label: "Auto-Discovery", icon: MagnifyingGlass },
@@ -436,7 +441,7 @@ export default function ClientOverviewPage() {
         <StatBox label="Dispositivi" value={`${infraOnline}/${infraDevices.length}`} color={infraOnline < infraDevices.length ? "#FF9500" : "#34C759"} sub={[infraOffline ? `${infraOffline} offline` : null, infraNoData ? `${infraNoData} senza dati` : null].filter(Boolean).join(" · ") || (infraOnline === infraDevices.length ? "Infrastruttura OK" : "")} />
         <StatBox label="Endpoints" value={endpointList.length > 0 ? `${endpointOnline}/${endpointList.length}` : "—"} color={endpointList.length === 0 ? "#555" : "#3B82F6"} sub={endpointList.length > 0 ? "PC / Mobile / IoT" : "nessuno"} />
         <StatBox label="WAN" value={wanTargets.length > 0 ? (wanTargets.every(t => ["online", "filtered", "degraded"].includes(t.result?.status)) ? "OK" : "ALERT") : "N/C"} color={wanTargets.length === 0 ? "#555" : (wanTargets.every(t => ["online", "filtered", "degraded"].includes(t.result?.status)) ? "#34C759" : "#FF3B30")} sub={wanTargets[0]?.result?.ping?.latency_ms ? `${wanTargets[0].result.ping.latency_ms}ms` : ""} />
-        <StatBox label="Alert" value={alerts.length} color={criticalAlerts > 0 ? "#FF3B30" : alerts.length > 0 ? "#FF9500" : "#34C759"} sub={criticalAlerts > 0 ? `${criticalAlerts} critici` : "Nessun critico"} />
+        <StatBox label="Alert" value={alertTotal} data-testid="client-kpi-alerts" color={criticalAlerts > 0 ? "#FF3B30" : alertTotal > 0 ? "#FF9500" : "#34C759"} sub={criticalAlerts > 0 ? `${criticalAlerts} critici` : "Nessun critico"} />
         <StatBox label="Connettore" value={connOnline === true ? "ONLINE" : connOnline === false ? "OFFLINE" : "N/D"} color={connOnline === true ? "#34C759" : connOnline === false ? "#FF3B30" : "#6b7280"} sub={connOnline === false ? "nessuna sonda attiva" : (connector?.connector_hostname || "")} data-testid="client-kpi-connector" />
         <StatBox label="Stampanti" value={printers.length > 0 ? `${printers.length}` : "—"} color={printers.some(p => p.toner_low) ? "#FF9500" : "#34C759"} />
         {(() => {
@@ -498,12 +503,12 @@ export default function ClientOverviewPage() {
 
       {/* Tab Content */}
       <div className="min-h-[400px]">
-        {activeTab === "overview" && <OverviewTab devices={devices} wanTargets={wanTargets} alerts={alerts} connector={connector} connOnline={connOnline} printers={printers} backups={backups} firewalls={firewalls} switches={switches} servers={servers} upsList={upsList} nasList={nasList} apList={apList} tvccList={tvccList} printersList={printersList} voipList={voipList} workstationList={workstationList} mobileList={mobileList} iotList={iotList} skipList={skipList} others={others} iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
+        {activeTab === "overview" && <OverviewTab devices={devices} wanTargets={wanTargets} alerts={alerts} connector={connector} connOnline={connOnline} alertTotal={alertTotal} printers={printers} backups={backups} firewalls={firewalls} switches={switches} servers={servers} upsList={upsList} nasList={nasList} apList={apList} tvccList={tvccList} printersList={printersList} voipList={voipList} workstationList={workstationList} mobileList={mobileList} iotList={iotList} skipList={skipList} others={others} iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
         {activeTab === "devices" && <DevicesTab devices={devices} clientId={clientId} onRefresh={fetchAll} onOptimisticUpdate={optimisticUpdateDevice} />}
         {activeTab === "servers" && <ServersTab iloHealth={iloHealth} clientId={clientId} clientName={client.name} onRefresh={fetchAll} />}
         {activeTab === "ilo" && <IloTab iloHealth={iloHealth} clientId={clientId} onRefresh={fetchAll} />}
         {activeTab === "wan" && <WanClientTab targets={wanTargets} clientId={clientId} clientName={client.name} onRefresh={fetchAll} />}
-        {activeTab === "alerts" && <AlertsTab alerts={alerts} navigate={navigate} clientId={clientId} clientName={client.name} onRefresh={fetchAll} />}
+        {activeTab === "alerts" && <AlertsTab alerts={alerts} total={alertTotal} navigate={navigate} clientId={clientId} clientName={client.name} onRefresh={fetchAll} />}
         {activeTab === "printers" && <PrintersTab printers={mergedPrinters} clientId={clientId} />}
         {activeTab === "backup" && <BackupTab backups={backups} clientId={clientId} />}
         {activeTab === "credentials" && <VaultPage scopedClientId={clientId} scopedClientName={client.name} />}
@@ -647,7 +652,7 @@ function TriageWizard({ open, onClose, devices, clientId, onDone }) {
   );
 }
 
-function OverviewTab({ devices, wanTargets, alerts, connector, connOnline = null, printers, backups, firewalls, switches, servers, upsList, nasList, apList, tvccList, printersList, voipList = [], workstationList = [], mobileList = [], iotList = [], skipList = [], others, iloHealth, clientId: clientIdProp, onRefresh }) {
+function OverviewTab({ devices, wanTargets, alerts, connector, connOnline = null, alertTotal = null, printers, backups, firewalls, switches, servers, upsList, nasList, apList, tvccList, printersList, voipList = [], workstationList = [], mobileList = [], iotList = [], skipList = [], others, iloHealth, clientId: clientIdProp, onRefresh }) {
   // v2026-02-28 SAFETY: fallback su useParams se il prop non viene passato.
   // Evita ReferenceError "clientId is not defined" in caso di build parziali
   // dove un commit pre-fix dimentica di passare il prop ma usa la variabile
@@ -788,7 +793,7 @@ function OverviewTab({ devices, wanTargets, alerts, connector, connOnline = null
 
         {/* Recent Alerts */}
         <div className="noc-panel p-4">
-          <h3 className="text-[9px] font-bold uppercase tracking-[0.15em] text-amber-400 mb-2">Alert Attivi ({alerts.length})</h3>
+          <h3 className="text-[9px] font-bold uppercase tracking-[0.15em] text-amber-400 mb-2">Alert Attivi ({alertTotal ?? alerts.length})</h3>
           {alerts.length === 0 ? (
             <p className="text-xs text-emerald-400">Nessun alert attivo</p>
           ) : (
@@ -3896,7 +3901,18 @@ function DeviceProfileModal({ device, onClose, onApplied }) {
 
 
 /* ==================== ALERTS TAB ==================== */
-function AlertsTab({ alerts, navigate, clientId, clientName, onRefresh }) {
+function AlertsTab({ alerts: firstPage, total, navigate, clientId, clientName, onRefresh }) {
+  const [more, setMore] = useState([]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  useEffect(() => { setMore([]); }, [firstPage]);
+  const alerts = more.length ? [...firstPage, ...more] : firstPage;
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const { data } = await axios.get(`${API}/alerts?client_id=${clientId}&status=active&sort_by=severity&limit=100&skip=${alerts.length}`);
+      setMore(m => [...m, ...(data || [])]);
+    } catch { toast.error("Errore nel caricamento alert"); } finally { setLoadingMore(false); }
+  };
   // v3.8.31: ordinamento alert client-side (default: data desc)
   const SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1 };
   const { sorted, sortKey, sortDir, requestSort } = useSortableTable(
@@ -3951,7 +3967,7 @@ function AlertsTab({ alerts, navigate, clientId, clientName, onRefresh }) {
     <div className="noc-panel overflow-x-auto">
       <div className="flex items-center justify-between mb-3 px-1">
         <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-          {alerts.length} alert {clientName ? `· ${clientName}` : ""}
+          <span data-testid="client-alerts-count">{total ?? alerts.length} alert{(total ?? 0) > alerts.length ? ` · mostrati ${alerts.length}` : ""}</span> {clientName ? `· ${clientName}` : ""}
         </div>
         <Button
           size="sm"
@@ -4049,6 +4065,13 @@ function AlertsTab({ alerts, navigate, clientId, clientName, onRefresh }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {(total ?? 0) > alerts.length && (
+        <div className="flex justify-center py-3">
+          <Button size="sm" variant="outline" onClick={loadMore} disabled={loadingMore} data-testid="client-alerts-load-more">
+            {loadingMore ? "Caricamento…" : `Carica altri 100 (mostrati ${alerts.length} di ${total})`}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
-// P1.27 conteggio SOLA LETTURA alert backup VM. Uso: mongosh "<MONGO_URL>/<DB_NAME>" --quiet --file p127_count.mongosh.js
+// P1.27 conteggio SOLA LETTURA alert backup VM. Uso sul server:
+//   cd /home/arslan/86NOCConnectorCenter/backend && set -a && . ./.env && set +a && mongosh "$MONGO_URL/$DB_NAME" --quiet --file scripts/p127_count.mongosh.js
 (() => {
   const ACT = { status: { $in: ["active", "acknowledged"] } };
   const VMA = { ...ACT, source_type: "backup", id: /^vmbackup-/ };

@@ -10074,3 +10074,7 @@ Health null è normale HPE (usa i sottosistemi).
 - scripts/p127_count.mongosh.js (sola lettura) + scripts/cleanup_vmbackup_p127.py (prova default, --apply). Preview prova: 735k doc -> 263, 53 alert vecchi su 1 VM. Poll reale preview: 53 superseded, 1 alert stabile.
 - alert_chain_test azzera anti-flood telegram del dispositivo di prova (prove ripetute in 1h davano FALLITA falsa).
 - Test tests/test_vmbackup_alerts_p127.py 7/7 (fallito prima: 3 alert per 1 VM).
+## REGOLA COMANDI SERVER: percorso produzione /home/arslan/86NOCConnectorCenter/backend, python = venv/bin/python (mai /app). Es.:
+##   cd /home/arslan/86NOCConnectorCenter/backend && set -a && . ./.env && set +a && venv/bin/python scripts/cleanup_vmbackup_p127.py [--apply]
+##   cd /home/arslan/86NOCConnectorCenter/backend && set -a && . ./.env && set +a && mongosh "$MONGO_URL/$DB_NAME" --quiet --file scripts/p127_count.mongosh.js
+## P1.27 CONFERMATO. Coda: P1.13 -> P1.14 (comandi sola lettura) -> P1.15 -> P1.16 -> P1.17 -> P1.18, "pronto per salvare" ogni 2-3 punti.

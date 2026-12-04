@@ -113,9 +113,12 @@ async def _compute_clients_overview() -> dict:
     wan_targets = await db.wan_targets.find({"enabled": True}, {"_id": 0}).to_list(1000)
     wan_results_raw = await db.wan_probe_results.find({}, {"_id": 0}).to_list(5000)
 
-    active_alerts = await db.alerts.find(
-        {"status": "active"}, {"_id": 0, "client_id": 1, "severity": 1, "title": 1, "device_name": 1, "created_at": 1, "id": 1}
-    ).to_list(10000)
+    # P1.15: conteggi per (cliente, dispositivo, severita') senza tetto; dettaglio = ultimi alert per cliente
+    active_alert_groups = await db.alerts.aggregate([
+        {"$match": {"status": "active"}},
+        {"$group": {"_id": {"c": "$client_id", "d": {"$toLower": {"$trim": {"input": {"$ifNull": ["$device_name", ""]}}}},
+                            "s": {"$toLower": {"$ifNull": ["$severity", "low"]}}}, "n": {"$sum": 1}}},
+    ], allowDiskUse=True).to_list(None)
 
     # P1.24: niente piu' db.devices (collezione legacy): un suo vecchio "active" mascherava vitali senza dati.
     devices: list = []
@@ -249,30 +252,29 @@ async def _compute_clients_overview() -> dict:
     # v3.8.29 FIX: gestione severity sconosciute (es. "info", "notice", null)
     # senza far crashare l'endpoint con KeyError. Il counter di severity custom
     # viene aggiunto dinamicamente al dict.
-    for a in active_alerts:
-        cid = a.get("client_id")
-        # VITAL-ONLY: conta solo gli alert che riguardano un dispositivo VITALE.
-        # Gli alert senza device_name (livello sito/cliente, es. WAN/connettore)
-        # vengono mantenuti perche' impattano comunque i vitali.
-        adev = (a.get("device_name") or "").strip().lower()
-        if adev:
-            vset = vital_names_by_client.get(cid) or set()
-            if adev not in vset:
-                continue
-        if cid not in alerts_by_client:
-            alerts_by_client[cid] = {"critical": 0, "high": 0, "medium": 0, "low": 0, "total": 0}
-            alerts_detail_by_client[cid] = []
-        sev = (a.get("severity") or "low").lower()
-        # Normalizzo severity non standard verso "low" (info/notice/debug -> low)
+    for g in active_alert_groups:
+        cid, adev, sev = g["_id"].get("c"), g["_id"].get("d") or "", g["_id"].get("s") or "low"
+        # VITAL-ONLY: conta solo gli alert di dispositivi VITALI (quelli senza device_name sono di sito/cliente)
+        if adev and adev not in (vital_names_by_client.get(cid) or set()):
+            continue
         if sev not in alerts_by_client[cid]:
             alerts_by_client[cid][sev] = 0
-        alerts_by_client[cid][sev] += 1
-        alerts_by_client[cid]["total"] += 1
-        if len(alerts_detail_by_client[cid]) < 5:
+        alerts_by_client[cid][sev] += g["n"]
+        alerts_by_client[cid]["total"] += g["n"]
+    for cid in list(alerts_by_client):
+        vset = vital_names_by_client.get(cid) or set()
+        async for a in db.alerts.find({"client_id": cid, "status": "active"},
+                                      {"_id": 0, "id": 1, "severity": 1, "title": 1, "device_name": 1, "created_at": 1}
+                                      ).sort("created_at", -1).limit(200):
+            adev = (a.get("device_name") or "").strip().lower()
+            if adev and adev not in vset:
+                continue
             alerts_detail_by_client[cid].append({
                 "id": a.get("id"), "severity": a.get("severity"), "title": a.get("title", ""),
                 "device_name": a.get("device_name", ""), "created_at": a.get("created_at", ""),
             })
+            if len(alerts_detail_by_client[cid]) >= 5:
+                break
 
     def _empty_counts():
         return {"total": 0, "online": 0, "offline": 0, "stale": 0, "unknown": 0,

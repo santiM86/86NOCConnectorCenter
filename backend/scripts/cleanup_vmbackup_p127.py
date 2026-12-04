@@ -1,15 +1,18 @@
 """P1.27 pulizia una-tantum backup VM. Da lanciare A MANO.
-  Prova (conta, non modifica nulla):  cd /app/backend && set -a && . ./.env && set +a && python scripts/cleanup_vmbackup_p127.py
-  Esegui davvero:                      ... python scripts/cleanup_vmbackup_p127.py --apply
+  Prova (conta, non modifica nulla):
+    cd /home/arslan/86NOCConnectorCenter/backend && set -a && . ./.env && set +a && venv/bin/python scripts/cleanup_vmbackup_p127.py
+  Esegui davvero:
+    cd /home/arslan/86NOCConnectorCenter/backend && set -a && . ./.env && set +a && venv/bin/python scripts/cleanup_vmbackup_p127.py --apply
 1) vmbackup_jobs: tiene solo l'ultimo record per (customer, host, nome VM); prima copia lo storico giornaliero
    degli ultimi 30 giorni in vmbackup_history (scade da solo). 2) alert backup VM vecchio formato (legati al vm_id)
    attivi: li chiude (resolved, resolution_reason=superseded_p127, nessuna cancellazione) e riemette UN alert
    stabile per le VM il cui ultimo esito e' KO."""
 import asyncio
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database import db  # noqa: E402
 
 APPLY = "--apply" in sys.argv
