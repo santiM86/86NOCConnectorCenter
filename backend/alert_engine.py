@@ -294,6 +294,10 @@ async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
             pass
         # Marca l'alert come "notificato su Telegram": serve per inviare UN SOLO
         # messaggio di rientro alla risoluzione (evita chat intasata).
+        if not (_res or {}).get("success"):
+            logger.warning("notify_alert_telegram: invio fallito (%s) per %s", (_res or {}).get("error") or _res,
+                           alert_doc.get("title"))
+            return False
         try:
             if alert_doc.get("id"):
                 await db.alerts.update_one({"id": alert_doc["id"]}, {"$set": {"telegram_notified": True}})
@@ -1112,6 +1116,8 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
          "consecutive_ping_failures": 1, "icmp_always_filtered": 1},
     ).to_list(10000)
     if not targets:
+        from engine_heartbeat import beat
+        await beat(db, "vital_watchdog")
         return 0
 
     ctx = await ce.build_context(db, cfg_global)
@@ -1480,6 +1486,8 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
             await db.vital_offline_state.update_one({"client_id": cid, "ip": ip},
                 {"$set": {"severity": sev, "root_cause": v["root_cause"]}})
             actions += 1
+    from engine_heartbeat import beat
+    await beat(db, "vital_watchdog")
     return actions
 
 
@@ -2107,6 +2115,8 @@ class AlertEngine:
         while not self._stop.is_set():
             try:
                 await self.run_once()
+                from engine_heartbeat import beat
+                await beat(self.db, "alert_engine")
             except Exception as e:  # noqa: BLE001
                 logger.warning("alert engine loop error: %s", e)
             try:

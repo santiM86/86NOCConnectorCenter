@@ -1477,6 +1477,32 @@ async def _start_background_jobs():
     except Exception as e:
         logger.error(f"Failed to start CMDB scheduler: {e}")
 
+    # P0.2: dead man's switch (ogni 5 min) + prova allarme settimanale (lunedi' 9:00 Europe/Rome)
+    try:
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler as _GuardSched
+        from apscheduler.triggers.interval import IntervalTrigger as _GuardTrig
+        from apscheduler.triggers.cron import CronTrigger as _GuardCron
+        import engine_heartbeat as _hb
+        import alert_chain_test as _act
+        guard_scheduler = _GuardSched()
+
+        async def _deadman_tick():
+            await _hb.check_tick(db)
+
+        async def _weekly_chain_test():
+            await _act.run_chain_test(db, trigger="weekly")
+
+        guard_scheduler.add_job(_deadman_tick, trigger=_GuardTrig(minutes=5), id="deadman_tick",
+                                next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
+                                max_instances=1, coalesce=True)
+        guard_scheduler.add_job(_weekly_chain_test, trigger=_GuardCron(day_of_week="mon", hour=9, minute=0,
+                                                                       timezone="Europe/Rome"),
+                                id="weekly_chain_test", max_instances=1, coalesce=True)
+        guard_scheduler.start()
+        logger.info("Alert guard started (dead man's switch: 5m, prova allarme: lunedi' 09:00)")
+    except Exception as e:
+        logger.error(f"Failed to start alert guard: {e}")
+
     try:
         from migrations_oneshot import run_all as _run_migrations
         await _run_migrations(db)

@@ -483,6 +483,8 @@ async def _on_event(conn: _Connection, evt: Dict[str, Any]) -> None:
             await _bridge_snmp_poll(conn, data)
         elif kind == "ping_poll" and isinstance(data, dict):
             await _bridge_ping_poll(conn, data)
+            from engine_heartbeat import beat
+            await beat(db, "agent_poll")
         elif kind == "sys_metrics" and isinstance(data, dict):
             await _bridge_sys_metrics(conn, data)
         elif kind == "switch_ports" and isinstance(data, dict):

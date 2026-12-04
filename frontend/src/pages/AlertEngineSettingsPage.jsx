@@ -11,6 +11,7 @@ import {
   Warning, CheckCircle, Broadcast, ShieldCheck, Lightning, ChartLineUp, TreeStructure,
 } from "@phosphor-icons/react";
 import { AlertRulesPanel } from "@/components/AlertRulesPanel";
+import { AlertGuardPanel } from "@/components/AlertGuardPanel";
 import { AlertDependenciesPanel } from "@/components/AlertDependenciesPanel";
 
 const API = process.env.REACT_APP_BACKEND_URL;
@@ -170,6 +171,8 @@ export default function AlertEngineSettingsPage() {
           </Button>
         </div>
       </div>
+
+      <AlertGuardPanel />
 
       {/* Master toggle + status */}
       <div className="rounded-xl border border-[var(--bg-border)] bg-[var(--bg-panel)] p-4 flex items-center justify-between flex-wrap gap-3">
