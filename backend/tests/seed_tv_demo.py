@@ -29,7 +29,7 @@ async def seed(n):
     for i in range(n):
         cid = f"{P}{i:02d}"
         await db.clients.insert_one({"id": cid, "name": NAMES[i % len(NAMES)] + ("" if i < len(NAMES) else f" {i}")})
-        kind = i % 4
+        kind = i % 4 if i < 20 else (0 if i % 3 == 0 else 3 if i % 3 == 1 else 2)
         if kind != 1:  # sonda online
             await db.managed_agents.insert_one({"agent_id": f"{cid}-ag", "client_id": cid, "role": "master",
                                                 "connected": True, "last_heartbeat_at": iso(seconds=10)})

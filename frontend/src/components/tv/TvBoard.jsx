@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from "react";
 import { WarningOctagon, Broadcast, Question, Database, Plug, Warning } from "@phosphor-icons/react";
 
 const ICONS = { down: WarningOctagon, wan: Broadcast, nodata: Question, backup: Database, sonda: Plug, alert: Warning };
@@ -35,11 +36,12 @@ export function issueRows(c) {
 
 const BAR = { crit: ["GUASTO", "tvb-bar-crit"], warn: ["ATTENZIONE", "tvb-bar-warn"], ok: ["TUTTO OK", "tvb-bar-ok"] };
 
-export function TvTopBar({ level, lastUpdate, clock, soundOn, onSound, onTest }) {
+export function TvTopBar({ level, lastUpdate, clock, soundOn, onSound, onTest, pageNo, pageCount }) {
   const [word, cls] = BAR[level];
   return (
     <header className={`tvb-bar ${cls}`} data-testid="tv-status-bar">
       <span className="tvb-bar-word" data-testid="tv-status-word">{word}</span>
+      {pageCount > 1 && <span className="tvb-bar-page" data-testid="tv-page-indicator">Pagina {pageNo} di {pageCount}</span>}
       <span className="tvb-bar-right">
         <span className="tvb-bar-upd" data-testid="tv-last-update">agg. {lastUpdate ? new Date(lastUpdate).toLocaleTimeString("it-IT") : "—"}</span>
         <button className="tvb-btn" onClick={(e) => { e.stopPropagation(); onSound(); }} data-testid="tv-sound-toggle">{soundOn ? "♪ ON" : "♪ OFF"}</button>
@@ -89,27 +91,64 @@ export function TvProblemCard({ c, maxRows = 4 }) {
   );
 }
 
-const scale = (n) => (n <= 2 ? 1.4 : n <= 4 ? 1.25 : n <= 8 ? 1.15 : n <= 12 ? 1.0 : 0.8);
-const cols = (n) => (n <= 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : n <= 12 ? 4 : n <= 15 ? 5 : 6);
-const rowsFor = (n) => (n <= 8 ? 4 : n <= 12 ? 3 : 2);
-export const isDense = (n) => n > 12;
+/* Regola P1.23 per molti clienti: colonne/righe in base a quanti clienti hanno problemi */
+const PAGE_SIZE = 24; // 6 colonne x 4 file di card compatte
+export const layoutFor = (n) => (n <= 6 ? { cols: 3, rows: 4, dense: false, s: 1.15 }
+  : n <= 12 ? { cols: 4, rows: 3, dense: false, s: 1 }
+  : { cols: 6, rows: 1, dense: true, s: 0.85 });
+export const isDense = (n) => layoutFor(n).dense;
 
-export function TvBoard({ problems, okClients, total, info }) {
+/* Pagine: i ROSSI sempre in prima pagina; se da soli superano una pagina, la prima e' solo rossi */
+export function paginate(problems) {
+  if (problems.length <= PAGE_SIZE) return [problems];
+  const reds = problems.filter(c => c._p.lvl === "crit");
+  const rest = problems.filter(c => c._p.lvl !== "crit");
+  const pages = [];
+  if (reds.length >= PAGE_SIZE) {
+    pages.push(reds.slice(0, PAGE_SIZE));
+    const tail = [...reds.slice(PAGE_SIZE), ...rest];
+    for (let k = 0; k < tail.length; k += PAGE_SIZE) pages.push(tail.slice(k, k + PAGE_SIZE));
+  } else {
+    const first = [...reds, ...rest.slice(0, PAGE_SIZE - reds.length)];
+    pages.push(first);
+    const tail = rest.slice(PAGE_SIZE - reds.length);
+    for (let k = 0; k < tail.length; k += PAGE_SIZE) pages.push(tail.slice(k, k + PAGE_SIZE));
+  }
+  return pages;
+}
+
+export function usePages(problems) {
+  const pages = useMemo(() => paginate(problems), [problems]);
+  const [idx, setIdx] = useState(0);
+  useEffect(() => {
+    if (pages.length <= 1) { setIdx(0); return undefined; }
+    const t = setInterval(() => setIdx(i => (i + 1) % pages.length), 15000);
+    return () => clearInterval(t);
+  }, [pages.length]);
+  const cur = Math.min(idx, pages.length - 1);
+  return { page: pages[cur] || [], pageNo: cur + 1, pageCount: pages.length };
+}
+
+const OK_CHIPS_MAX = 20;
+
+export function TvBoard({ problems, page, okClients, total, info }) {
+  const L = layoutFor(problems.length);
   return (
     <>
       <section className="tvb-problems" data-testid="tv-problems">
         {problems.length === 0 ? (
           <div className="tvb-allok" data-testid="tv-all-ok">✓ NESSUN PROBLEMA IN CORSO</div>
         ) : (
-          <div className="tvb-grid" data-testid="tv-client-grid"
-            style={{ gridTemplateColumns: `repeat(${cols(problems.length)}, 1fr)`, "--s": scale(problems.length) }}>
-            {problems.map(c => <TvProblemCard key={c.id} c={c} maxRows={rowsFor(problems.length)} />)}
+          <div className={`tvb-grid${L.dense ? " compact" : ""}`} data-testid="tv-client-grid"
+            style={{ gridTemplateColumns: `repeat(${L.cols}, minmax(0, 1fr))`, "--s": L.s,
+                     gridTemplateRows: L.dense ? `repeat(${Math.ceil(Math.min(page.length, PAGE_SIZE) / L.cols)}, minmax(0, 1fr))` : undefined }}>
+            {page.map(c => <TvProblemCard key={c.id} c={c} maxRows={L.rows} />)}
           </div>
         )}
       </section>
       <section className="tvb-okstrip" data-testid="tv-ok-list">
-        <span className="tvb-ok-lbl">OK {okClients.length}/{total}</span>
-        {okClients.map(c => <span key={c.id} className="tvb-okchip" data-testid="tv-roster-item">{c.name}</span>)}
+        <span className="tvb-ok-lbl" data-testid="tv-ok-count">AZIENDE OK {okClients.length}/{total}</span>
+        {okClients.length <= OK_CHIPS_MAX && okClients.map(c => <span key={c.id} className="tvb-okchip" data-testid="tv-roster-item">{c.name}</span>)}
       </section>
       {info.length > 0 && (
         <div className="tvb-ticker" data-testid="tv-info-ticker">
