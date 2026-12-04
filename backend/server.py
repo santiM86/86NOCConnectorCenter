@@ -955,6 +955,22 @@ async def startup_event():
     except Exception as e:
         logger.warning(f"Nonce TTL index warning: {e}")
 
+    # P1.9: i loop in background girano SOLO sul worker leader (lock MongoDB a scadenza)
+    import asyncio as _asyncio
+    import leader_lock
+    global background_leader
+    background_leader = leader_lock.Leader(db, on_elected=_start_background_jobs)
+    _asyncio.create_task(background_leader.run())
+
+
+async def _start_background_jobs():
+    """Loop/scheduler in background: avviati una sola volta, dal worker leader."""
+    try:
+        from routes.external_monitor import start_probe_scheduler
+        await start_probe_scheduler()
+    except Exception as e:
+        logger.error(f"Failed to start WAN probe scheduler: {e}")
+
     try:
         setting = await db.settings.find_one({"key": "redfish_poll_interval"})
         # Default 1 minuto (era 5 min originale, 10 in DB). Per real-time stats
@@ -1461,6 +1477,32 @@ async def startup_event():
     except Exception as e:
         logger.error(f"Failed to start CMDB scheduler: {e}")
 
+    # P0.2: dead man's switch (ogni 5 min) + prova allarme settimanale (lunedi' 9:00 Europe/Rome)
+    try:
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler as _GuardSched
+        from apscheduler.triggers.interval import IntervalTrigger as _GuardTrig
+        from apscheduler.triggers.cron import CronTrigger as _GuardCron
+        import engine_heartbeat as _hb
+        import alert_chain_test as _act
+        guard_scheduler = _GuardSched()
+
+        async def _deadman_tick():
+            await _hb.check_tick(db)
+
+        async def _weekly_chain_test():
+            await _act.run_chain_test(db, trigger="weekly")
+
+        guard_scheduler.add_job(_deadman_tick, trigger=_GuardTrig(minutes=5), id="deadman_tick",
+                                next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
+                                max_instances=1, coalesce=True)
+        guard_scheduler.add_job(_weekly_chain_test, trigger=_GuardCron(day_of_week="mon", hour=9, minute=0,
+                                                                       timezone="Europe/Rome"),
+                                id="weekly_chain_test", max_instances=1, coalesce=True)
+        guard_scheduler.start()
+        logger.info("Alert guard started (dead man's switch: 5m, prova allarme: lunedi' 09:00)")
+    except Exception as e:
+        logger.error(f"Failed to start alert guard: {e}")
+
     try:
         from migrations_oneshot import run_all as _run_migrations
         await _run_migrations(db)
@@ -1469,6 +1511,11 @@ async def startup_event():
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    try:
+        if 'background_leader' in globals() and background_leader:
+            await background_leader.release()
+    except Exception:
+        pass
     redfish_poller.stop_scheduler()
     try:
         if 'connector_watchdog' in globals() and connector_watchdog:

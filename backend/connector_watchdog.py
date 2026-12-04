@@ -7,7 +7,7 @@ from typing import Optional
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
-from alert_filter import insert_alert_if_emit
+from alert_filter import insert_alert_if_emit, touch_alert
 
 logger = logging.getLogger("connector_watchdog")
 
@@ -106,6 +106,7 @@ class ConnectorWatchdog:
 
                 if is_offline:
                     if existing_alert:
+                        await touch_alert(self.db, {"id": existing_alert["id"]})  # ancora offline: heartbeat
                         continue  # already alerted
                     minutes_down = int(elapsed / 60)
                     # Create alert
@@ -257,6 +258,7 @@ class ConnectorWatchdog:
 
                 if is_offline:
                     if existing:
+                        await touch_alert(self.db, {"id": existing["id"]})  # ancora offline: heartbeat
                         continue
                     minutes_down = int(elapsed / 60)
                     n_agents = len(alist)

@@ -246,3 +246,20 @@ async def get_icmp_filtered(device_ip: str, client_id: Optional[str] = None, cur
         q["client_id"] = client_id
     md = await db.managed_devices.find_one(q, {"_id": 0, "icmp_always_filtered": 1})
     return {"icmp_always_filtered": bool((md or {}).get("icmp_always_filtered")), "found": md is not None}
+
+
+# ---- P0.2 Garanzia consegna alert: prova allarme + controllo del controllore ----
+
+@router.post("/admin/alert-guard/chain-test")
+async def run_alert_chain_test(current_user: dict = Depends(get_current_user)):
+    require_admin(current_user)
+    from alert_chain_test import run_chain_test
+    return await run_chain_test(db, trigger=f"manual:{current_user.get('email')}")
+
+
+@router.get("/admin/alert-guard/status")
+async def alert_guard_status(current_user: dict = Depends(get_current_user)):
+    require_admin(current_user)
+    import engine_heartbeat
+    from alert_chain_test import history
+    return {"heartbeat": await engine_heartbeat.status(db), "chain_tests": await history(db)}

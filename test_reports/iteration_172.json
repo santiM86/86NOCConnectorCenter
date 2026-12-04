@@ -1,0 +1,22 @@
+{
+  "summary": "Frontend quick check of P0.2 Alert Guard panel on /settings/alert-engine (admin login with TOTP). All requested checks PASS: alert-guard-panel at top; guard-loop-alert_engine / vital_watchdog / agent_poll rows rendered (OK + timestamp); guard-external-ping shows 'Ping esterno: non configurato (HEALTHCHECK_PING_URL)'. Clicking guard-chain-test-btn shows error toast 'Prova allarme fallita al passo telegram' and adds a new guard-run-<id> row at top of guard-chain-history 'FALLITA: telegram — Telegram non inviato (esito: False)' (runs 1 -> 2). No page errors; save-btn and run-now-btn still render.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AlertGuardPanel LoopRow", "issue": "agent_poll shows 'OK · mai' when it has never beaten (engine_heartbeat skips stale check if no agent alive). Intentional backend logic but the label is misleading; consider 'n/d (nessun agent attivo)' in grey.", "selector": "[data-testid='guard-loop-agent_poll']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/settings/alert-engine", "issues": ["Sonner toast top-right overlaps the global search box in header (cosmetic, transient)"]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": ["Optional: render never-beaten loops (at=null) as neutral 'n/d' instead of green 'OK · mai'"],
+  "critical_code_review_comments": ["AlertGuardPanel load() swallows status errors (setSt(null)) with no error state shown to user; panel would silently show empty heartbeats"],
+  "updated_files": [],
+  "success_rate": {"backend": "skipped", "frontend": "100%"},
+  "seed_data_creation": "2 manual chain tests run from UI -> 2 'ARGUS: prova allarme FALLITA' alerts + chain_test history rows created (expected per brief)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login: /login -> /2fa type pyotp code into first input + Enter. Panel at /settings/alert-engine. Toast verified via get_by_text (disappears ~4s)."
+}

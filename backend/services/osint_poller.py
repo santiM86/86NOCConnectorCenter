@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 
 from database import db
-from alert_filter import insert_alert_if_emit
+from alert_filter import insert_alert_if_emit, touch_alert
 from services import osint_service as osint
 
 logger = logging.getLogger("osint.poller")
@@ -320,7 +320,9 @@ async def _check_certificates(client_id: str | None, ip: str, label: str, ports:
                         await notify_alert_telegram(db, alert_doc)
                     except Exception:  # noqa: BLE001
                         pass
-            elif d <= 7:
+            else:
+                await touch_alert(db, {"client_id": client_id, "device_ip": ip, "title": title})
+            if d <= 7:
                 await db.alerts.update_many({"client_id": client_id, "device_ip": ip, "title": title, "status": "active", "severity": "medium"},
                                             {"$set": {"severity": "high", "message": f"Il certificato su {ip}:{c['port']} {when} ({c['not_after'][:10]})."}})
         else:
@@ -340,6 +342,7 @@ async def _emit_port_alerts(client_id: str, ip: str, label: str, new_ports: list
 
     async def _emit(severity: str, title: str, message: str, source_type: str) -> None:
         if await db.alerts.find_one({"client_id": client_id, "device_ip": ip, "title": title, "status": "active"}, {"_id": 1}):
+            await touch_alert(db, {"client_id": client_id, "device_ip": ip, "title": title})
             return
         alert_doc = {"id": str(uuid.uuid4()), "client_id": client_id, "device_id": None, "device_ip": ip, "device_name": label,
                      "device_type": "firewall", "severity": severity, "source_type": source_type, "title": title, "message": message,

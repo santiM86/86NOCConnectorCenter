@@ -120,7 +120,11 @@ async def run_metric_rules(now_dt: Optional[datetime] = None) -> int:
                 st = {**key, "breach_since": now, "alert_id": None}
                 await db.metric_rule_state.insert_one(dict(st))
             since = datetime.fromisoformat(st["breach_since"])
-            if st.get("alert_id") or (now_dt - since).total_seconds() < float(rule.get("duration_min") or 0) * 60:
+            if st.get("alert_id"):
+                from alert_filter import touch_alert
+                await touch_alert(db, {"id": st["alert_id"]})  # soglia ancora superata: heartbeat
+                continue
+            if (now_dt - since).total_seconds() < float(rule.get("duration_min") or 0) * 60:
                 continue
             name = pd.get("device_name") or ip
             label = METRICS.get(rule["metric"], rule["metric"])

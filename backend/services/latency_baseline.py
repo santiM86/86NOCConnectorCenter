@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 
 from database import db
-from alert_filter import insert_alert_if_emit
+from alert_filter import insert_alert_if_emit, touch_alert
 
 logger = logging.getLogger("latency_baseline")
 
@@ -120,6 +120,7 @@ async def scan_all() -> dict:
             {"dedup_key": dedup, "status": "active"}, {"_id": 0, "id": 1})
         if is_anom:
             if existing:
+                await touch_alert(db, {"id": existing["id"]})  # ancora anomala: heartbeat
                 continue
             name = d.get("device_name") or base.get("device_name") or ip
             cname = client_names.get(cid, "")

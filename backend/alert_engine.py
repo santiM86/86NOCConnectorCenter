@@ -294,6 +294,10 @@ async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
             pass
         # Marca l'alert come "notificato su Telegram": serve per inviare UN SOLO
         # messaggio di rientro alla risoluzione (evita chat intasata).
+        if not (_res or {}).get("success"):
+            logger.warning("notify_alert_telegram: invio fallito (%s) per %s", (_res or {}).get("error") or _res,
+                           alert_doc.get("title"))
+            return False
         try:
             if alert_doc.get("id"):
                 await db.alerts.update_one({"id": alert_doc["id"]}, {"$set": {"telegram_notified": True}})
@@ -493,6 +497,7 @@ async def hyperv_vm_state_tick(db) -> dict:
                 {"_id": 0, "id": 1},
             )
             if exists:
+                await touch_alert(db, {"id": exists["id"]})  # condizione ancora vera: heartbeat
                 continue
             alert_doc = {
                 "id": str(uuid.uuid4()), "client_id": cid, "client_name": cname,
@@ -586,6 +591,7 @@ async def run_backbone_watchdog(db, cfg_global: Dict[str, Any]) -> dict:
                 {"client_id": cid, "source_type": "corr_backbone_down",
                  "device_id": dev_key, "status": "active"}, {"_id": 0, "id": 1})
             if exists:
+                await touch_alert(db, {"id": exists["id"]})  # dorsale ancora giu': heartbeat
                 continue
             alert_doc = {
                 "id": str(uuid.uuid4()), "client_id": cid, "client_name": cname,
@@ -1110,6 +1116,8 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
          "consecutive_ping_failures": 1, "icmp_always_filtered": 1},
     ).to_list(10000)
     if not targets:
+        from engine_heartbeat import beat
+        await beat(db, "vital_watchdog")
         return 0
 
     ctx = await ce.build_context(db, cfg_global)
@@ -1478,6 +1486,8 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
             await db.vital_offline_state.update_one({"client_id": cid, "ip": ip},
                 {"$set": {"severity": sev, "root_cause": v["root_cause"]}})
             actions += 1
+    from engine_heartbeat import beat
+    await beat(db, "vital_watchdog")
     return actions
 
 
@@ -1538,6 +1548,8 @@ async def run_datto_watchdog(db, cfg_global: Dict[str, Any]) -> int:
             await _dispatch_notification(db, cfg, alert)
             actions += 1
             logger.warning("[datto] sync stale client=%s mins=%s", cname, mins)
+        elif stale and existing:
+            await touch_alert(db, {"id": existing["id"]})
         elif not stale and existing:
             await db.alerts.update_one(
                 {"id": existing["id"]},
@@ -1757,7 +1769,7 @@ async def run_new_device_watchdog(db, cfg_global: Dict[str, Any]) -> int:
                 actions += 1
                 logger.info("[new-device] %s nuovi su client=%s", n, cname)
             else:
-                await db.alerts.update_one({"id": existing["id"]}, {"$set": {"message": msg}})
+                await db.alerts.update_one({"id": existing["id"]}, {"$set": {"message": msg, "last_seen_at": now.isoformat()}})
         elif existing:
             await db.alerts.update_one({"id": existing["id"]},
                 {"$set": {"status": "resolved", "resolved_at": now.isoformat(), "resolution_reason": "recovered"}})
@@ -2103,6 +2115,8 @@ class AlertEngine:
         while not self._stop.is_set():
             try:
                 await self.run_once()
+                from engine_heartbeat import beat
+                await beat(self.db, "alert_engine")
             except Exception as e:  # noqa: BLE001
                 logger.warning("alert engine loop error: %s", e)
             try:
