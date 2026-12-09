@@ -3,7 +3,7 @@ import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { Brain, ArrowLeft, Play, ArrowClockwise } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { AiKeyBox, AiConfigBox } from "@/components/AiKeySettings";
+import { AiKeyBox, AiConfigBox, AiCostBox } from "@/components/AiKeySettings";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/admin/ai`;
 const fmt = (v) => (v ? new Date(v).toLocaleString("it-IT") : "mai");
@@ -62,9 +62,10 @@ export default function AiStatusPage() {
           {Object.entries(st.by_feature_24h || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") || "—"}
         </Row>
       </div>
+      <AiCostBox st={st} />
       <AiKeyBox p="anthropic" label="Anthropic" info={st.keys?.anthropic} onChange={load} />
       <AiKeyBox p="openai" label="OpenAI" info={st.keys?.openai} onChange={load} />
-      <AiConfigBox key={`${st.model_fast}|${st.model_deep}|${st.daily_limit}`} st={st} onChange={load} />
+      <AiConfigBox key={`${st.model_fast}|${st.model_deep}|${st.daily_limit}|${st.monthly_budget_eur}`} st={st} onChange={load} />
       {st.recent_errors?.length > 0 && (
         <div className="noc-panel p-4 text-xs space-y-1" data-testid="ai-status-recent-errors">
           <div className="text-[var(--text-muted)] mb-1">Ultimi errori</div>

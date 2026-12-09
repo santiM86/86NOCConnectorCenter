@@ -13,7 +13,7 @@ load_dotenv()
 logger = logging.getLogger("soc_ai")
 router = APIRouter(prefix="/api/ai", tags=["soc-ai"])
 
-from llm_client import LLMLimitReached, UNTRUSTED_RULE, llm_complete, llm_configured, llm_model_label, redact_secrets, untrusted_block  # noqa: E402
+from llm_client import LLMLimitReached, UNTRUSTED_RULE, kind_for, llm_complete, llm_configured, llm_model_label, redact_secrets, untrusted_block  # noqa: E402
 
 
 async def _check_scope(client_id: str, user: dict) -> dict:
@@ -146,7 +146,8 @@ FORMATO RISPOSTA (JSON):
         user_text += "\n\nAnalizza la situazione attuale della rete e fornisci correlazioni, raccomandazioni e pattern rilevati."
 
     try:
-        response_text = await llm_complete(system_message, user_text, session_id=f"soc-ai-{client_id}-{uuid.uuid4().hex[:6]}")
+        response_text = await llm_complete(system_message, user_text, session_id=f"soc-ai-{client_id}-{uuid.uuid4().hex[:6]}",
+                                           kind=kind_for(current_user))
 
         # Parse JSON response
         try:

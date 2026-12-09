@@ -146,7 +146,8 @@ async def run_analysis(client_id: str, ip: str, trigger: str = "manual", user: O
               f"CONTESTO (JSON):\n{untrusted_block(ctx)}")
     t0 = _now()
     try:
-        raw = await llm_complete(system, prompt, session_id=f"ilo-ai-{client_id}-{ip}-{uuid.uuid4().hex[:8]}")
+        raw = await llm_complete(system, prompt, session_id=f"ilo-ai-{client_id}-{ip}-{uuid.uuid4().hex[:8]}",
+                                 kind="auto" if trigger == "auto" else "admin")
     except Exception as e:  # noqa: BLE001
         logger.error(f"ilo-ai LLM error {ip}: {e}")
         raise HTTPException(status_code=502, detail=f"Errore modello AI: {str(e)[:200]}")

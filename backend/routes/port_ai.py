@@ -177,7 +177,7 @@ async def _run(kind: str, client_id: str, ip: str, idx: Optional[int], user: Opt
     t0 = _now()
     try:
         raw = await llm_complete(system + "\n" + UNTRUSTED_RULE, f"Analizza e rispondi con il JSON richiesto.\n\nDATI (JSON):\n{untrusted_block(ctx)}",
-                                 session_id=f"port-ai-{kind}-{client_id}-{ip}-{uuid.uuid4().hex[:8]}")
+                                 session_id=f"port-ai-{kind}-{client_id}-{ip}-{uuid.uuid4().hex[:8]}", kind="admin")
     except Exception as e:  # noqa: BLE001
         logger.error(f"port-ai LLM error {ip}/{idx}: {e}")
         raise HTTPException(status_code=502, detail=f"Errore modello AI: {str(e)[:200]}")

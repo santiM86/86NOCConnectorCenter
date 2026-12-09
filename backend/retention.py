@@ -59,6 +59,7 @@ async def ensure_indexes(db) -> None:
             logger.warning("retention: indici %s non creati: %s", coll, e)
     await db.device_ping_daily.create_index([("client_id", 1), ("device_ip", 1), ("day", 1)], unique=True)
     await db.device_ping_daily.create_index("expire_at", expireAfterSeconds=0)
+    await db.ai_cache.create_index("expire_at", expireAfterSeconds=0)
 
 
 def legacy_query(coll: str, now: datetime = None) -> dict:

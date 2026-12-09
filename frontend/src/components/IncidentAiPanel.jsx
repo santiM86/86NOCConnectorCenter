@@ -53,7 +53,7 @@ export default function IncidentAiPanel({ incident, onUpdated }) {
           <div className="flex items-start gap-2 flex-wrap">
             <h3 className="text-[13px] font-semibold text-white flex-1 min-w-0" data-testid="incident-ai-headline">{r.headline}</h3>
             {vLabel && <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${vCls}`} data-testid="incident-ai-verdict">{vLabel}</span>}
-            {r.confidence != null && <span className="text-[10px] text-[var(--text-muted)]">confidenza {r.confidence}%</span>}
+            {r.confidence != null && <span className="text-[10px] text-[var(--text-muted)]" data-testid="incident-ai-confidence">confidenza {Math.round(r.confidence <= 1 ? r.confidence * 100 : r.confidence)}%</span>}
           </div>
           {r.summary && <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed" data-testid="incident-ai-summary">{r.summary}</p>}
           {r.root_cause && <Block icon={ShieldWarning} title="Causa probabile" tid="incident-ai-root"><p className="text-[11px] text-neutral-200">{r.root_cause}</p></Block>}
@@ -79,7 +79,7 @@ export default function IncidentAiPanel({ incident, onUpdated }) {
               <ul className="space-y-0.5">{r.timeline.map((t, i) => <li key={i} className="text-[10px] text-[var(--text-secondary)]"><span className="font-mono text-violet-200">{t.at}</span> — {t.event}</li>)}</ul>
             </Block>
           )}
-          <p className="text-[9px] text-[var(--text-muted)]">Indagine del {new Date(inv.at).toLocaleString("it-IT")} · {inv.by} · {inv.alerts_analyzed} alert analizzati</p>
+          <p className="text-[9px] text-[var(--text-muted)]">Indagine del {new Date(inv.at).toLocaleString("it-IT")} · {inv.by} · {inv.alerts_analyzed} alert analizzati{inv.model ? ` · ${inv.model}` : ""}{inv.escalated ? " (approfondita)" : ""}</p>
         </>
       )}
     </div>
