@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from database import db
 from deps import get_current_user, require_admin
+import retention
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["agent-v4"])
@@ -1163,7 +1164,7 @@ async def _bridge_sys_metrics(conn: _Connection, r: Dict[str, Any]) -> None:
         logger.warning("sys_metrics: latest upsert failed agent=%s err=%s", agent_id, e)
     # 2. history (insert; TTL gestito da indice in startup di server)
     try:
-        await db.sys_metrics_history.insert_one(dict(doc))
+        await db.sys_metrics_history.insert_one({**doc, "expire_at": retention.expire_at("sys_metrics_history")})
     except Exception as e:
         logger.warning("sys_metrics: history insert failed agent=%s err=%s", agent_id, e)
 
@@ -1661,6 +1662,7 @@ async def _on_log(conn: _Connection, log: Dict[str, Any]) -> None:
         "module": log.get("module"),
         "msg": log.get("msg"),
         "fields": log.get("fields") or {},
+        "expire_at": retention.expire_at("agent_logs"),
     })
 
 

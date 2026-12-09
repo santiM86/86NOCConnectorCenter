@@ -7,6 +7,7 @@ import asyncio
 import logging
 import time
 import socket
+import retention
 import subprocess
 from datetime import datetime, timezone, timedelta
 from typing import Optional
@@ -942,6 +943,7 @@ async def run_probe_cycle():
                 "gateway_reachable": (r.get("gateway_ping") or {}).get("reachable") if r.get("gateway_ping") else None,
                 "gateway_latency_ms": (r.get("gateway_ping") or {}).get("latency_ms") if r.get("gateway_ping") else None,
                 "timestamp": now_iso,
+                "expire_at": retention.expire_at("wan_probe_history"),
             })
 
             # Public IP / ASN change detection

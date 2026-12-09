@@ -792,6 +792,11 @@ async def startup_event():
         await db.alerts.create_index(
             [("status", 1), ("severity", 1), ("escalated", 1), ("created_at", 1)]
         )
+        # P3.0-B2: indici mancanti in produzione (solo _id)
+        await db.managed_agents.create_index("agent_id")
+        await db.managed_agents.create_index([("client_id", 1), ("role", 1)])
+        await db.managed_agents.create_index("last_heartbeat_at")
+        await db.vital_offline_state.create_index([("client_id", 1), ("ip", 1)])
         # alerts.id: not unique (legacy docs with null id)
         await db.alerts.create_index("id")
 
@@ -818,7 +823,6 @@ async def startup_event():
         await db.wan_probe_results.create_index([("client_id", 1)])
         await db.wan_probe_history.create_index([("target_id", 1), ("timestamp", -1)])
         await db.wan_probe_history.create_index([("client_id", 1), ("timestamp", -1)])
-        await db.wan_probe_history.create_index("timestamp", expireAfterSeconds=86400 * 7)  # TTL 7 giorni
         await db.wan_client_diagnosis.create_index([("client_id", 1)], unique=True)
 
         # Security indexes
@@ -841,8 +845,9 @@ async def startup_event():
         await db.escalation_rules.create_index([("client_id", 1)])
         await db.notification_logs.create_index("timestamp", expireAfterSeconds=86400 * 30)  # TTL 30 giorni
 
-        # Audit logs TTL (auto-cleanup via MongoDB instead of manual delete)
-        await db.audit_logs.create_index("timestamp", expireAfterSeconds=86400 * 90)  # TTL 90 giorni
+        # P3.0-B0: scadenza su expire_at (Date); i vecchi TTL su "timestamp" testo erano inattivi
+        import retention as _retention
+        await _retention.ensure_indexes(db)
 
         # Device metrics TTL
         await db.device_metrics_history.create_index("timestamp", expireAfterSeconds=86400 * 90)  # TTL 90 giorni
@@ -1036,6 +1041,14 @@ async def _start_background_jobs():
         logger.info("Alert Engine started (vital devices + Datto watchdogs)")
     except Exception as e:
         logger.error(f"Failed to start Alert Engine: {e}")
+
+    # P3.0-B0: riepilogo ping giornaliero + alert risolti oltre 12 mesi, ogni sera 21-23
+    try:
+        import retention as _retention_loop
+        import asyncio as _aio
+        _aio.create_task(_retention_loop.nightly_loop(db))
+    except Exception as e:
+        logger.error(f"Failed to start retention loop: {e}")
 
     # === Connectivity correlation scheduler (LAN/WiFi inference per device) ===
     # v3.8.23: chiama periodicamente correlate_connectivity per ogni cliente,

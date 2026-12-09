@@ -288,6 +288,21 @@ async def connectivity_report(
     }
 
 
+@router.get("/devices/by-ip/{device_ip}/ping-daily")
+async def ping_daily(device_ip: str, client_id: str, days: int = 30,
+                     current_user: dict = Depends(get_current_user)):
+    """P3.0-B0: riepilogo giornaliero (uptime %, ping medio/max, minuti giu'), conservato 12 mesi."""
+    if current_user.get("role") == "client" and current_user.get("client_id") != client_id:
+        raise HTTPException(status_code=403, detail="Accesso negato a questo cliente")
+    days = max(1, min(days, 366))
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    rows = await db.device_ping_daily.find(
+        {"client_id": client_id, "device_ip": device_ip, "day": {"$gte": since}},
+        {"_id": 0, "expire_at": 0},
+    ).sort("day", 1).to_list(400)
+    return {"device_ip": device_ip, "client_id": client_id, "days": rows}
+
+
 @router.post("/devices/by-ip/{device_ip}/connectivity-test")
 async def connectivity_test(
     device_ip: str,

@@ -261,6 +261,7 @@ async def ensure_vm_indexes() -> None:
     await db.vmbackup_history.create_index("expire_at", expireAfterSeconds=0)
     await db.vmbackup_history.create_index([("customer_name", 1), ("day", -1)])
     await db.alerts.create_index([("vm_key", 1)], sparse=True)
+    await db.alerts.create_index([("source_type", 1), ("vm_customer", 1), ("status", 1)])
 
 
 async def _persist_vmbackup_poll(report: dict) -> dict:

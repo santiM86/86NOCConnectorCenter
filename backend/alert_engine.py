@@ -1343,13 +1343,28 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
     warn_min = float(cfg_global.get("vital_warn_minutes", 3))
     actions = 0
 
+    # P3.0-B1: stato offline, alert corr_ attivi e config cliente letti una volta per ciclo (no N+1)
+    cids = list({it[0]["client_id"] for it in items})
+    states: dict = {}
+    corr_active: dict = {}
+    if cids:
+        async for st in db.vital_offline_state.find({"client_id": {"$in": cids}}):
+            states[(st.get("client_id"), st.get("ip"))] = st
+        async for a in db.alerts.find({"client_id": {"$in": cids}, "status": "active", "source_type": {"$regex": "^corr_"}},
+                                      {"_id": 0, "id": 1, "client_id": 1, "device_ip": 1, "source_type": 1}):
+            corr_active.setdefault((a.get("client_id"), a.get("device_ip")), []).append(a)
+    cfg_by_client: dict = {}
+
     for md, fam, s, v in items:
         cid = md["client_id"]; ip = md.get("ip")
         dev_name = _best_device_name(md, ip)
         cname = client_names.get(cid) or (cid[:8] if cid else "")
         dev_type = md.get("device_type") or fam
-        cfg = await _resolve_client_config(db, cfg_global, cid)
-        state = await db.vital_offline_state.find_one({"client_id": cid, "ip": ip})
+        if cid not in cfg_by_client:
+            cfg_by_client[cid] = await _resolve_client_config(db, cfg_global, cid)
+        cfg = cfg_by_client[cid]
+        state = states.get((cid, ip))
+        dev_corr = corr_active.get((cid, ip), [])
 
         # UP → risolvi eventuale stato "down" + recovery (dopo N cicli OK consecutivi)
         if v["up"]:
@@ -1363,8 +1378,7 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
 
             # Alert INFORMATIVO (up ma anomalo, es. agent Datto KO): dedup, no escalation
             info_src = f"corr_{v['root_cause']}"
-            existing_info = await db.alerts.find_one(
-                {"client_id": cid, "device_ip": ip, "source_type": info_src, "status": "active"})
+            existing_info = any(a.get("source_type") == info_src for a in dev_corr)
             if v["alertable"] and not _is_suppressed(md, fam):
                 if not existing_info:
                     alert = _mk_alert(cid, cname, dev_name, ip, dev_type, v["severity"], info_src,
@@ -1375,12 +1389,13 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
                     actions += 1
             else:
                 # non piu' anomalo → risolvi eventuali info corr_* attivi del device
-                q_info = {"client_id": cid, "device_ip": ip, "source_type": {"$regex": "^corr_"}, "status": "active"}
-                if pending_aid:
-                    q_info["id"] = {"$ne": pending_aid}  # alert down in attesa dei cicli OK
-                await db.alerts.update_many(
-                    q_info,
-                    {"$set": {"status": "resolved", "resolved_at": now.isoformat(), "resolution_reason": "recovered"}})
+                if any(a.get("id") != pending_aid for a in dev_corr):
+                    q_info = {"client_id": cid, "device_ip": ip, "source_type": {"$regex": "^corr_"}, "status": "active"}
+                    if pending_aid:
+                        q_info["id"] = {"$ne": pending_aid}  # alert down in attesa dei cicli OK
+                    await db.alerts.update_many(
+                        q_info,
+                        {"$set": {"status": "resolved", "resolved_at": now.isoformat(), "resolution_reason": "recovered"}})
             continue
 
         if not v["alertable"]:
