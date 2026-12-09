@@ -12,7 +12,8 @@ from typing import Optional
 from database import db
 
 logger = logging.getLogger("incident_engine")
-from llm_client import UNTRUSTED_RULE, llm_complete, llm_configured, llm_model_label, untrusted_block  # noqa: E402
+import llm_client as lc  # noqa: E402
+from llm_client import UNTRUSTED_RULE, llm_configured, untrusted_block  # noqa: E402
 WINDOW_MIN = 30
 SEV_RANK = {"low": 0, "info": 0, "medium": 1, "high": 2, "critical": 3}
 SECURITY_SOURCES = ("ueba_", "seclog_", "osint", "shodan", "hornet", "nic_changed", "port_new_vm")
@@ -22,11 +23,18 @@ AI_PROMPT = (
     "Sei un analista SOC senior di un MSP italiano. Ricevi un incidente composto da alert correlati (JSON). "
     "Indaga come farebbe un SOC MDR: ricostruisci la cronologia, individua la causa più probabile, distingui fatti da ipotesi, "
     "valuta l'impatto e proponi azioni concrete in ordine di priorità (contenimento → verifica → ripristino → prevenzione). "
-    "Non inventare dati che non sono negli alert. Rispondi SOLO con JSON valido: "
+    "Non inventare dati che non sono negli alert. Sii conciso: frasi brevi, massimo 5 azioni, 6 voci di cronologia, 5 prove. "
+    "Gli alert uguali sono raggruppati con il campo 'n' (quante volte). Rispondi SOLO con JSON valido: "
     '{"headline": str, "verdict": "vero_positivo"|"probabile"|"falso_positivo"|"da_verificare", "severity": "low"|"medium"|"high"|"critical", '
     '"summary": str, "root_cause": str, "timeline": [{"at": str, "event": str}], "evidence": [str], "impact": str, '
-    '"actions": [{"priority": int, "action": str, "why": str}], "confidence": int}'
+    '"actions": [{"priority": int, "action": str, "why": str}], "confidence": numero da 0 a 1, '
+    '"serve_escalation": true se i dati non bastano per una conclusione affidabile}'
 )
+CACHE_HOURS = 24
+INPUT_TOKENS = 8000
+MAX_TOKENS_FAST = 800  # JSON incidente con cronologia/azioni: 600 lo troncava
+MAX_TOKENS_DEEP = 1500
+MAX_ALERT_GROUPS = 40
 
 
 def _now() -> datetime:
@@ -111,7 +119,7 @@ _bg: set = set()
 async def _auto_investigate(inc_id: str) -> None:
     """Indagine AI in background: non blocca il tick dell'Alert Engine."""
     try:
-        await investigate(inc_id, "ARGUS (auto)")
+        await investigate(inc_id, "ARGUS (auto)", auto=True)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"auto investigate {inc_id}: {e}")
     finally:
@@ -127,7 +135,31 @@ class AiUnavailable(RuntimeError):
     """Funzione AI non disponibile (nessuna chiave AI configurata nel .env)."""
 
 
-async def investigate(incident_id: str, user: str) -> dict:
+def _slim_alerts(alerts: list[dict]) -> list[dict]:
+    """Alert uguali (stesso tipo/titolo/dispositivo) contati una volta; messaggio corto; ultimi gruppi."""
+    groups: dict = {}
+    for a in sorted(alerts, key=lambda a: a.get("created_at") or ""):
+        k = (a.get("source_type"), lc.normalize_text(a.get("title") or ""), a.get("device_ip") or a.get("device_name"))
+        g = groups.get(k)
+        if g:
+            g["n"] += 1
+            g["last"] = a.get("created_at")
+            continue
+        groups[k] = {"first": a.get("created_at"), "last": a.get("created_at"), "n": 1,
+                     **{f: a.get(f) for f in ("severity", "source_type", "title", "device_ip", "device_name", "ueba_user", "status") if a.get(f)},
+                     "message": (a.get("message") or "")[:300]}
+    return list(groups.values())[-MAX_ALERT_GROUPS:]
+
+
+def incident_fingerprint(inc: dict, alerts: list[dict]) -> str:
+    """Stesso cliente + stessa entita' + stessi tipi di alert (testo senza date/numeri/IP)."""
+    return lc.fingerprint("incident", inc.get("client_id"), inc.get("auto_entity") or inc.get("device_ip") or inc.get("device_name"),
+                          {f"{a.get('source_type')}|{lc.normalize_text(a.get('title') or '')}" for a in alerts})
+
+
+async def investigate(incident_id: str, user: str, auto: bool = False, kind: str = "manual") -> dict:
+    """auto: modello veloce + una escalation; impronta gia' analizzata nelle ultime 24 h = nessuna chiamata.
+    Manuale (pulsante Analizza): sempre il modello profondo."""
     inc = await db.incidents.find_one({"id": incident_id}, {"_id": 0})
     if not inc:
         raise ValueError("Incidente non trovato")
@@ -136,17 +168,26 @@ async def investigate(incident_id: str, user: str) -> dict:
     ids = inc.get("alert_ids") or ([inc["alert_id"]] if inc.get("alert_id") else [])
     alerts = await db.alerts.find({"id": {"$in": ids}}, {"_id": 0, "created_at": 1, "severity": 1, "source_type": 1, "title": 1, "message": 1,
                                                        "device_ip": 1, "device_name": 1, "ueba_user": 1, "status": 1}).to_list(200)
-    ctx = {"incident": {k: inc.get(k) for k in ("title", "description", "client_name", "device_ip", "device_name", "priority", "created_at")},
-           "alerts": sorted(alerts, key=lambda a: a.get("created_at") or "")}
-    raw = await llm_complete(AI_PROMPT + "\n" + UNTRUSTED_RULE, f"Indaga questo incidente.\n\nDATI (JSON):\n{untrusted_block(ctx)}",
-                             session_id=f"incident-{incident_id}-{uuid.uuid4().hex[:6]}")
-    raw = raw if isinstance(raw, str) else str(raw)
-    try:
-        result = _parse_json(raw)
-    except Exception:
-        result = {"headline": "Risposta AI non strutturata", "summary": raw[:3000], "actions": [], "evidence": [], "timeline": []}
+    fp = incident_fingerprint(inc, alerts)
+    hit = await lc.cache_get(fp, CACHE_HOURS, "incident") if auto else None
+    if hit:
+        result, model, by, meta = hit["result"], hit.get("model"), f"{user} · da cache 24 h", {"escalated": False}
+    else:
+        ctx = {"incident": {k: inc.get(k) for k in ("title", "description", "client_name", "device_ip", "device_name", "priority", "created_at")},
+               "alerts": _slim_alerts(alerts)}
+        result, meta = await lc.llm_json(
+            AI_PROMPT + "\n" + UNTRUSTED_RULE, f"Indaga questo incidente.\n\nDATI (JSON):\n{untrusted_block(ctx)}",
+            session_id=f"incident-{incident_id}-{uuid.uuid4().hex[:6]}", kind="auto" if auto else kind,
+            tier="fast" if auto else "deep", max_tokens_fast=MAX_TOKENS_FAST, max_tokens_deep=MAX_TOKENS_DEEP,
+            max_input_tokens=INPUT_TOKENS)
+        if result is None:
+            result = {"headline": "Risposta AI non strutturata", "summary": (meta.get("raw") or "")[:3000], "actions": [], "evidence": [], "timeline": []}
+        else:
+            await lc.cache_put(fp, "incident", result, meta["model"], ttl_h=CACHE_HOURS)
+        model, by = meta["model"], user
     now = _now().isoformat()
-    inv = {"result": result, "at": now, "by": user, "model": llm_model_label(), "alerts_analyzed": len(alerts)}
+    inv = {"result": result, "at": now, "by": by, "model": model, "alerts_analyzed": len(alerts),
+           "escalated": bool(meta.get("escalated")), "fingerprint": fp}
     await db.incidents.update_one({"id": incident_id}, {"$set": {"ai_investigation": inv, "updated_at": now,
                                                                  **({"status": "in_progress"} if inc.get("status") == "open" else {})},
                                                         "$push": {"timeline": {"action": "ai_investigation", "user": user, "timestamp": now,

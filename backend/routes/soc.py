@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from database import db
 from deps import get_current_user
 from incident_engine import AiUnavailable, correlate, investigate
+from llm_client import LLMLimitReached, kind_for
 from ueba import user_risk
 
 router = APIRouter(prefix="/api", tags=["soc"])
@@ -18,11 +19,13 @@ SEV_W = {"critical": 15, "high": 8, "medium": 3, "low": 1}
 @router.post("/incidents/{incident_id}/investigate")
 async def incident_investigate(incident_id: str, current_user: dict = Depends(get_current_user)):
     try:
-        return await investigate(incident_id, current_user.get("email") or "utente")
+        return await investigate(incident_id, current_user.get("email") or "utente", kind=kind_for(current_user))
     except ValueError as e:
         raise HTTPException(404, str(e))
     except AiUnavailable as e:
         raise HTTPException(503, str(e))
+    except LLMLimitReached as e:
+        raise HTTPException(429, str(e))
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     except Exception as e:  # noqa: BLE001

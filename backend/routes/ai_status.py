@@ -42,6 +42,25 @@ class ConfigIn(BaseModel):
     model_fast: str | None = None
     model_deep: str | None = None
     daily_limit: int | None = Field(default=None, ge=0, le=100000)
+    monthly_budget_eur: float | None = Field(default=None, ge=0, le=100000)
+
+
+async def _costs_month() -> dict:
+    """Mese corrente: costo per funzione e per modello, risposte da cache, escalation."""
+    rows = await db.llm_usage.find({"at": {"$gte": lc._month_start()}},
+                                   {"_id": 0, "feature": 1, "model": 1, "cost_eur": 1, "source": 1, "escalated": 1, "ok": 1}).to_list(100000)
+    by_f, by_m = {}, {}
+    for r in rows:
+        c = r.get("cost_eur") or 0
+        by_f[r.get("feature") or "?"] = round(by_f.get(r.get("feature") or "?", 0) + c, 4)
+        if r.get("source") != "cache":
+            by_m[r.get("model") or "?"] = round(by_m.get(r.get("model") or "?", 0) + c, 4)
+    cache = sum(1 for r in rows if r.get("source") == "cache")
+    llm_ok = sum(1 for r in rows if r.get("source") != "cache" and r.get("ok"))
+    esc = sum(1 for r in rows if r.get("escalated") and r.get("ok"))
+    answers = cache + llm_ok - esc  # un'escalation non e' una risposta in piu'
+    return {"by_feature": by_f, "by_model": by_m, "cache_hits": cache, "escalations": esc,
+            "cache_pct": round(cache / answers * 100, 1) if answers else 0.0}
 
 
 @router.get("/status")
@@ -49,9 +68,11 @@ async def get_ai_status(current_user: dict = Depends(get_current_user)):
     _admin(current_user)
     await lc.ensure_settings()
     since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
-    rows = await db.llm_usage.find({"at": {"$gte": since}}, {"_id": 0, "expire_at": 0}).sort("at", -1).to_list(5000)
+    rows = await db.llm_usage.find({"at": {"$gte": since}, "source": {"$ne": "cache"}}, {"_id": 0, "expire_at": 0}).sort("at", -1).to_list(5000)
     errs = [r for r in rows if not r.get("ok")]
-    last_ok = await db.llm_usage.find_one({"ok": True}, {"_id": 0, "at": 1, "feature": 1, "model": 1}, sort=[("at", -1)])
+    last_ok = await db.llm_usage.find_one({"ok": True, "source": {"$ne": "cache"}}, {"_id": 0, "at": 1, "feature": 1, "model": 1}, sort=[("at", -1)])
+    day0 = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    month_eur, budget = await lc.spent_eur(), lc.monthly_budget_eur()
     return {
         "provider": lc.llm_provider(), "model": lc.llm_model() if lc.llm_configured() else None,
         "configured": lc.llm_configured(),
@@ -66,6 +87,10 @@ async def get_ai_status(current_user: dict = Depends(get_current_user)):
                        "output": sum(r.get("output_tokens") or 0 for r in rows)},
         "by_feature_24h": dict(Counter(r.get("feature") or "?" for r in rows)),
         "recent_errors": [{k: r.get(k) for k in ("at", "feature", "model", "error")} for r in errs[:5]],
+        "cost_today_eur": await lc.spent_eur(day0), "cost_month_eur": month_eur,
+        "monthly_budget_eur": budget, "budget_pct": round(month_eur / budget * 100, 1) if budget else None,
+        "budget_blocked": bool(budget) and month_eur >= budget, "usd_eur": lc.usd_eur(),
+        "month": await _costs_month(),
     }
 
 
@@ -75,7 +100,7 @@ async def test_ai(current_user: dict = Depends(get_current_user)):
     t0 = time.monotonic()
     try:
         reply = await lc.llm_complete("Sei un test di connessione. Rispondi solo con la parola OK.", "Prova",
-                                      session_id="ai-test")
+                                      session_id="ai-test", kind="admin")
         return {"ok": True, "ms": int((time.monotonic() - t0) * 1000), "model": lc.llm_model_label(),
                 "reply": (reply or "").strip()[:100]}
     except lc.LLMNotConfigured:
@@ -137,14 +162,16 @@ async def save_config(body: ConfigIn, current_user: dict = Depends(get_current_u
         if v and not _MODEL_RX.match(v):
             raise HTTPException(status_code=422, detail=f"Nome modello non valido: {f}")
         (set_.__setitem__(f, v) if v else unset.__setitem__(f, ""))
-    if data["daily_limit"] is None:
-        unset["daily_limit"] = ""
-    else:
-        set_["daily_limit"] = data["daily_limit"]
+    for f in ("daily_limit", "monthly_budget_eur"):
+        if data[f] is None:
+            unset[f] = ""
+        else:
+            set_[f] = data[f]
     upd = {"$set": {**set_, "config_by": current_user.get("email"), "config_at": datetime.now(timezone.utc).isoformat()}}
     if unset:
         upd["$unset"] = unset
     await db.ai_settings.update_one({"_id": "ai"}, upd, upsert=True)
     await lc.refresh_settings()
     await _audit(current_user, {"action": "config_saved", **set_, "reset": list(unset)})
-    return {"ok": True, "model_fast": lc.llm_model("fast"), "model_deep": lc.llm_model("deep"), "daily_limit": lc.daily_limit()}
+    return {"ok": True, "model_fast": lc.llm_model("fast"), "model_deep": lc.llm_model("deep"), "daily_limit": lc.daily_limit(),
+            "monthly_budget_eur": lc.monthly_budget_eur()}

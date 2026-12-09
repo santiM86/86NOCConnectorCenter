@@ -33,7 +33,7 @@ async def main():
     ok = 0
     sent = []
 
-    async def fake(system, user, session_id=None):
+    async def fake(system, user, session_id=None, **kw):
         sent.append(system + "\n" + user)
         return '{"overall_status": "stabile", "risk_score": 10, "summary": "ok"}'
 
