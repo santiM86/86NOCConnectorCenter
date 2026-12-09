@@ -47,6 +47,7 @@ const DiagnosisCatalogPage = lazyRetry(() => import("@/pages/DiagnosisCatalogPag
 const EntityInventoryPage = lazyRetry(() => import("@/pages/EntityInventoryPage"));
 const AlertEngineSettingsPage = lazyRetry(() => import("@/pages/AlertEngineSettingsPage"));
 const TvKeysPage = lazyRetry(() => import("@/pages/TvKeysPage"));
+const AiStatusPage = lazyRetry(() => import("@/pages/AiStatusPage"));
 const FingerbankSettingsPage = lazyRetry(() => import("@/pages/FingerbankSettingsPage"));
 const OutageSourcesSettingsPage = lazyRetry(() => import("@/pages/OutageSourcesSettingsPage"));
 const EncryptionPage = lazyRetry(() => import("@/pages/EncryptionPage"));
@@ -298,6 +299,7 @@ function App() {
               <Route path="tools/path-trace" element={<NetworkPathDiagnosisPage />} />
               <Route path="settings/alert-engine" element={<AlertEngineSettingsPage />} />
               <Route path="settings/tv-keys" element={<TvKeysPage />} />
+              <Route path="settings/ai-status" element={<AiStatusPage />} />
               <Route path="settings/fingerbank" element={<FingerbankSettingsPage />} />
               <Route path="settings/outage-sources" element={<OutageSourcesSettingsPage />} />
               <Route path="settings/encryption" element={<EncryptionPage />} />

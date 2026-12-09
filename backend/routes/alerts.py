@@ -120,6 +120,25 @@ async def create_alert(alert: AlertCreate, current_user: dict = Depends(get_curr
     return response
 
 
+_STR_FIELDS = [k for k, f in AlertResponse.model_fields.items() if f.annotation in (str, Optional[str])]
+
+
+def _coerce_alert(a: dict) -> dict:
+    """P3.0-C: campi salvati con tipo inatteso (raw_data oggetto, date, numeri) -> testo, cosi' la lista
+    restituisce gli stessi alert del conteggio invece di scartarli."""
+    for k in _STR_FIELDS:
+        v = a.get(k)
+        if v is None or isinstance(v, str):
+            continue
+        if isinstance(v, (dict, list)):
+            a[k] = json.dumps(v, ensure_ascii=False, default=str)
+        elif isinstance(v, datetime):
+            a[k] = v.isoformat()
+        else:
+            a[k] = str(v)
+    return a
+
+
 @router.get("/alerts", response_model=List[AlertResponse])
 async def get_alerts(
     status: Optional[str] = None, severity: Optional[str] = None,
@@ -211,8 +230,9 @@ async def get_alerts(
                 if not is_v:
                     continue
         try:
-            result.append(AlertResponse(**a))
+            result.append(AlertResponse(**_coerce_alert(a)))
         except Exception as e:
+            silent_errors.note("routes.alerts.get_alerts.invalid", e)
             logger.warning(f"Skip invalid alert {a.get('id','?')}: {e}")
             continue
     return result
