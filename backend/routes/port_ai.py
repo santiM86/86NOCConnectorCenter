@@ -21,7 +21,7 @@ from port_memory import classify, is_italian_holiday, schedule_summary, _parse
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/devices", tags=["port-ai"])
-from llm_client import llm_complete, llm_configured, llm_model_label  # noqa: E402
+from llm_client import UNTRUSTED_RULE, llm_complete, llm_configured, llm_model_label, untrusted_block  # noqa: E402
 
 EXPLAIN_PROMPT = """Sei un network engineer senior di un NOC di un MSP italiano. Ricevi i dati di UNA porta di uno switch: stato attuale,
 abitudini storiche (istogramma ora/giorno della settimana), dispositivo collegato di solito, PoE, eventi flap recenti, stato agente RMM
@@ -176,7 +176,7 @@ async def _run(kind: str, client_id: str, ip: str, idx: Optional[int], user: Opt
     system = (EXPLAIN_PROMPT if kind == "explain" else AUDIT_PROMPT) + _kb_instr()
     t0 = _now()
     try:
-        raw = await llm_complete(system, f"Analizza e rispondi con il JSON richiesto.\n\nDATI (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}",
+        raw = await llm_complete(system + "\n" + UNTRUSTED_RULE, f"Analizza e rispondi con il JSON richiesto.\n\nDATI (JSON):\n{untrusted_block(ctx)}",
                                  session_id=f"port-ai-{kind}-{client_id}-{ip}-{uuid.uuid4().hex[:8]}")
     except Exception as e:  # noqa: BLE001
         logger.error(f"port-ai LLM error {ip}/{idx}: {e}")

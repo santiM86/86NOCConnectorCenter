@@ -10091,3 +10091,7 @@ Health null è normale HPE (usa i sottosistemi).
 - BUG D: agent_ws _bridge_ping_poll filtro con agent_id ma indice unique (client_id,device_ip) -> E11000 e ping persi se il record e' di un altro agent (reinstallo/satellite).
 - BUG C Galvan: non riprodotto; get_alerts salta doc non validi; diagnosi log produzione richiesta. Comando scripts/p30_perf_check.mongosh.js (dimensioni, indici, profiler, alert non validi).
 - Script misura: tests/perf_p30.py seed|run|clean, perf_p30_internal.py, perf_p30_queries.py (dati perf- PULITI).
+
+## P3.0 ordine confermato: A1 -> D -> A2 (default OpenAI gpt-5.5) -> B (N+1 vitali, indici managed_agents + alert VM vm_customer, alerts.id univoco con conteggio duplicati prima, N+1 Panoramica/dorsale, /api/devices paginato) ; C dopo output comando.
+## A1 FATTO: soc_ai via llm_client (via google.generativeai + GEMINI_API_KEY; rimossi google-generativeai e google-ai-generativelanguage da requirements), _check_scope (client solo proprio client_id, 404 se cliente inesistente) su analyze/ask/history, 503 "non disponibile" senza chiave, 502 generico su errore. llm_client.redact_secrets + untrusted_block + UNTRUSTED_RULE usati da soc_ai, incident_engine, ilo_ai, port_ai. Nota: SOC AI leggeva doc con snmp_community ma ne inviava solo campi scelti (community NON inviata oggi). Test tests/test_soc_ai_p30a1.py 6/6.
+## D FATTO: agent_ws ping poll + force ping filtrano (client_id, device_ip) e $set agent_id. Test tests/test_ping_poll_p30d.py 3/3 (fallito prima). Comando scripts/p30d_ping_count.mongosh.js. PRONTO PER SALVARE A1 + D.

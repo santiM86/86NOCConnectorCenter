@@ -12,7 +12,7 @@ from typing import Optional
 from database import db
 
 logger = logging.getLogger("incident_engine")
-from llm_client import llm_complete, llm_configured, llm_model_label  # noqa: E402
+from llm_client import UNTRUSTED_RULE, llm_complete, llm_configured, llm_model_label, untrusted_block  # noqa: E402
 WINDOW_MIN = 30
 SEV_RANK = {"low": 0, "info": 0, "medium": 1, "high": 2, "critical": 3}
 SECURITY_SOURCES = ("ueba_", "seclog_", "osint", "shodan", "hornet", "nic_changed", "port_new_vm")
@@ -138,7 +138,7 @@ async def investigate(incident_id: str, user: str) -> dict:
                                                        "device_ip": 1, "device_name": 1, "ueba_user": 1, "status": 1}).to_list(200)
     ctx = {"incident": {k: inc.get(k) for k in ("title", "description", "client_name", "device_ip", "device_name", "priority", "created_at")},
            "alerts": sorted(alerts, key=lambda a: a.get("created_at") or "")}
-    raw = await llm_complete(AI_PROMPT, f"Indaga questo incidente.\n\nDATI (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}",
+    raw = await llm_complete(AI_PROMPT + "\n" + UNTRUSTED_RULE, f"Indaga questo incidente.\n\nDATI (JSON):\n{untrusted_block(ctx)}",
                              session_id=f"incident-{incident_id}-{uuid.uuid4().hex[:6]}")
     raw = raw if isinstance(raw, str) else str(raw)
     try:

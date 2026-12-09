@@ -1,9 +1,7 @@
-"""SOC AI Correlation powered by Gemini - Intelligent alert analysis and recommendations."""
-import os
+"""SOC AI Correlation - analisi alert e raccomandazioni (modello via llm_client)."""
 import json
 import logging
 import uuid
-import asyncio
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from database import db
@@ -15,7 +13,17 @@ load_dotenv()
 logger = logging.getLogger("soc_ai")
 router = APIRouter(prefix="/api/ai", tags=["soc-ai"])
 
-GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
+from llm_client import UNTRUSTED_RULE, llm_complete, llm_configured, llm_model_label, redact_secrets, untrusted_block  # noqa: E402
+
+
+async def _check_scope(client_id: str, user: dict) -> dict:
+    """P3.0-A1: un utente cliente vede/analizza solo il proprio cliente."""
+    if user.get("role") == "client" and user.get("client_id") != client_id:
+        raise HTTPException(status_code=403, detail="Accesso negato a questo cliente")
+    client = await db.clients.find_one({"id": client_id}, {"_id": 0, "id": 1, "name": 1})
+    if not client:
+        raise HTTPException(status_code=404, detail="Cliente non trovato")
+    return client
 
 
 async def get_client_context(client_id: str) -> dict:
@@ -78,15 +86,15 @@ async def get_client_context(client_id: str) -> dict:
 @router.post("/analyze/{client_id}")
 async def ai_analyze(client_id: str, request: Request, current_user: dict = Depends(get_current_user)):
     """Run AI-powered analysis on the client's network state."""
-    if not GEMINI_KEY:
-        raise HTTPException(status_code=500, detail="Chiave API Gemini non configurata")
+    client = await _check_scope(client_id, current_user)
+    if not llm_configured():
+        raise HTTPException(status_code=503, detail="Analisi AI non disponibile: chiave AI non configurata (ANTHROPIC_API_KEY o OPENAI_API_KEY)")
 
     body = await request.json() if request.headers.get("content-length", "0") != "0" else {}
-    user_question = body.get("question", "")
+    user_question = str(body.get("question", ""))[:2000]
 
     context = await get_client_context(client_id)
-    client = await db.clients.find_one({"id": client_id}, {"_id": 0, "api_key": 0})
-    client_name = client.get("name", client_id) if client else client_id
+    client_name = client.get("name", client_id)
 
     system_message = f"""Sei un analista SOC (Security Operations Center) esperto di 86BIT.
 Analizzi la rete del cliente "{client_name}" e fornisci raccomandazioni operative in italiano.
@@ -100,6 +108,7 @@ REGOLE:
 - Usa un tono professionale ma comprensibile
 - Se c'e' manutenzione attiva, menzionalo
 - Considera le correlazioni: dispositivi offline sulla stessa subnet, pattern temporali, impatto cascade
+- {UNTRUSTED_RULE}
 
 FORMATO RISPOSTA (JSON):
 {{
@@ -126,47 +135,18 @@ FORMATO RISPOSTA (JSON):
   "patterns_detected": ["pattern1", "pattern2"]
 }}"""
 
-    context_text = f"""STATO ATTUALE RETE:
-- Dispositivi totali: {context['total_devices']} (Online: {context['online']}, Offline: {context['offline']})
-- Alert attivi: {context['active_alert_count']}
-- Alert risolti ultime 24h: {context['recent_resolved_count']}
-- Manutenzione: {'ATTIVA - ' + (context['maintenance_title'] or '') if context['maintenance_active'] else 'Nessuna'}
-- Backup: {json.dumps(context['backup_summary']) if context['backup_summary'] else 'Dati non disponibili'}
-- VM con backup fallito: {', '.join(context['backup_failed_vms']) if context['backup_failed_vms'] else 'Nessuna'}
-
-DISPOSITIVI:
-{json.dumps(context['devices'], indent=2)}
-
-ALERT ATTIVI:
-{json.dumps(context['active_alerts'], indent=2)}"""
-
+    context_text = "STATO ATTUALE RETE (dati raccolti da ARGUS):\n" + untrusted_block({
+        k: context[k] for k in ("total_devices", "online", "offline", "active_alert_count", "recent_resolved_count",
+                                "maintenance_active", "maintenance_title", "backup_summary", "backup_failed_vms",
+                                "devices", "active_alerts")})
     user_text = context_text
     if user_question:
-        user_text += f"\n\nDOMANDA OPERATORE: {user_question}"
+        user_text += f"\n\nDOMANDA OPERATORE: {redact_secrets(user_question)}"
     else:
         user_text += "\n\nAnalizza la situazione attuale della rete e fornisci correlazioni, raccomandazioni e pattern rilevati."
 
     try:
-        import google.generativeai as genai
-
-        genai.configure(api_key=GEMINI_KEY)
-        model = genai.GenerativeModel(
-            "gemini-2.5-flash",
-            system_instruction=system_message,
-            generation_config=genai.types.GenerationConfig(
-                temperature=0.3,
-                max_output_tokens=2048,
-            )
-        )
-
-        response = await asyncio.wait_for(
-            asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: model.generate_content(user_text)
-            ),
-            timeout=60
-        )
-        response_text = response.text
+        response_text = await llm_complete(system_message, user_text, session_id=f"soc-ai-{client_id}-{uuid.uuid4().hex[:6]}")
 
         # Parse JSON response
         try:
@@ -205,6 +185,7 @@ ALERT ATTIVI:
             },
             "question": user_question,
             "result": ai_result,
+            "model": llm_model_label(),
             "analyzed_by": current_user.get("email", "system"),
         }
         await db.ai_analyses.insert_one(analysis_doc)
@@ -218,12 +199,13 @@ ALERT ATTIVI:
 
     except Exception as e:
         logger.error(f"AI analysis error: {e}")
-        raise HTTPException(status_code=500, detail=f"Errore nell'analisi AI: {str(e)}")
+        raise HTTPException(status_code=502, detail="Errore nell'analisi AI: il servizio AI non ha risposto correttamente")
 
 
 @router.get("/history/{client_id}")
 async def ai_analysis_history(client_id: str, current_user: dict = Depends(get_current_user)):
     """Get history of AI analyses for a client."""
+    await _check_scope(client_id, current_user)
     analyses = await db.ai_analyses.find(
         {"client_id": client_id}, {"_id": 0}
     ).sort("timestamp", -1).to_list(20)
@@ -239,5 +221,4 @@ async def ai_ask(client_id: str, request: Request, current_user: dict = Depends(
         raise HTTPException(status_code=400, detail="Domanda richiesta")
 
     # Reuse the analyze endpoint with a question
-    from starlette.datastructures import Headers
     return await ai_analyze(client_id, request, current_user)
