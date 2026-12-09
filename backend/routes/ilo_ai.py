@@ -26,7 +26,7 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/servers", tags=["ilo-ai"])
 
-from llm_client import llm_complete, llm_configured, llm_model_label  # noqa: E402
+from llm_client import UNTRUSTED_RULE, llm_complete, llm_configured, llm_model_label, untrusted_block  # noqa: E402
 AUTO_DEBOUNCE_H = 6
 _auto_running: set = set()
 
@@ -141,9 +141,9 @@ async def run_analysis(client_id: str, ip: str, trigger: str = "manual", user: O
     ctx = await _context(client_id, ip)
     if not ctx["events"] and not ctx["hardware"].get("model"):
         raise HTTPException(status_code=404, detail="Nessun evento IML/SEL né dati hardware disponibili per questo server")
-    system = SYSTEM_PROMPT + __import__("ai_knowledge").kb_instructions()
+    system = SYSTEM_PROMPT + __import__("ai_knowledge").kb_instructions() + "\n" + UNTRUSTED_RULE
     prompt = ("Analizza questo server e rispondi con il JSON richiesto.\n\n"
-              f"CONTESTO (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}")
+              f"CONTESTO (JSON):\n{untrusted_block(ctx)}")
     t0 = _now()
     try:
         raw = await llm_complete(system, prompt, session_id=f"ilo-ai-{client_id}-{ip}-{uuid.uuid4().hex[:8]}")

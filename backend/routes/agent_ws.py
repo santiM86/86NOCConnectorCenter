@@ -658,7 +658,8 @@ async def _bridge_ping_poll(conn: _Connection, r: Dict[str, Any]) -> None:
     # (client_id, device_ip). Il campo si chiama "device_ip", NON "ip".
     try:
         await db.device_poll_status.update_one(
-            {"client_id": conn.client_id, "agent_id": conn.agent_id, "device_ip": target},
+            # P3.0-D: chiave = indice unique (client_id, device_ip); agent_id e' solo "chi ha pingato per ultimo"
+            {"client_id": conn.client_id, "device_ip": target},
             {
                 "$set": {
                     "ping_reachable": reachable,
@@ -677,10 +678,10 @@ async def _bridge_ping_poll(conn: _Connection, r: Dict[str, Any]) -> None:
                     "reachable": reachable,
                     "last_poll": now_iso,
                     "source": "agent_v4",
+                    "agent_id": conn.agent_id,
                 },
                 "$setOnInsert": {
                     "client_id": conn.client_id,
-                    "agent_id": conn.agent_id,
                     "device_ip": target,
                     "first_poll_at": now_iso,
                 },
@@ -2193,9 +2194,9 @@ async def poll_now(client_id: str, req: PollNowRequest,
                 if reachable:
                     update["consecutive_failures"] = 0
                 await db.device_poll_status.update_one(
-                    {"client_id": client_id, "device_ip": ip, "agent_id": agent_id},
-                    {"$set": update,
-                     "$setOnInsert": {"client_id": client_id, "device_ip": ip, "agent_id": agent_id}},
+                    {"client_id": client_id, "device_ip": ip},
+                    {"$set": {**update, "agent_id": agent_id},
+                     "$setOnInsert": {"client_id": client_id, "device_ip": ip}},
                     upsert=True)
                 results.append({"ip": ip, "reachable": reachable, "method": method})
             except Exception as e:  # noqa: BLE001
