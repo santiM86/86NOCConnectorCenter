@@ -6107,3 +6107,4 @@ Risultato: diagnosi backend, WanClientTab, SLA, lista clienti e StatBox ora conc
 - CAUSA: device_poll_status ha record DUPLICATI per dispositivo (master vs scanner-fallback). La TV leggeva un record qualsiasi (spesso reachable=false stale) → mostrava vitali DOWN falsi (es. AQUATTRO SRVGEST01) mentre la scheda cliente (/api/devices, regola "reachable wins") lo dava ONLINE.
 - FIX: tv_dashboard.py deduplica all_devices per (client_id, ip) con "reachable wins" poi più recente — stessa regola di devices.py. Ora TV e scheda cliente concordano.
 - Verificato: feed /api/tv/dashboard → vitali down coerenti (0 falsi in preview). Da deployare in produzione per l'effetto pieno.
+- 2026-12-09: backup VM, niente alert per le VM dismesse (nome con "Decommissioned"/"dismessa"/"non riaccendere"); gli alert già aperti si chiudono al poll successivo (caso Galvan).
