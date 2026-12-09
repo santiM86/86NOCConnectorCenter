@@ -13,40 +13,62 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from database import db  # noqa: E402
+from motor.motor_asyncio import AsyncIOMotorClient  # noqa: E402
+
+# Client dedicato senza timeout sui socket: le aggregazioni su milioni di righe durano minuti
+# (con il client dell'app andava in "NetworkTimeout: timed out").
+_client = AsyncIOMotorClient(os.environ["MONGO_URL"], socketTimeoutMS=None, serverSelectionTimeoutMS=30000)
+db = _client[os.environ["DB_NAME"]]
 
 APPLY = "--apply" in sys.argv
-KEY = {"c": "$customer_name", "h": "$host_name", "v": "$vm_name"}
+SRC = "hornetsecurity-vm"
 
 
 async def jobs():
-    total = await db.vmbackup_jobs.count_documents({"source": "hornetsecurity-vm"})
-    keep, drop_ids = 0, []
-    async for g in db.vmbackup_jobs.aggregate([
-            {"$match": {"source": "hornetsecurity-vm"}}, {"$sort": {"captured_at": -1}},
-            {"$group": {"_id": KEY, "ids": {"$push": "$_id"}}}], allowDiskUse=True):
-        keep += 1
-        drop_ids.extend(g["ids"][1:])
-    print(f"vmbackup_jobs: {total} documenti, {keep} VM -> da togliere {len(drop_ids)}")
+    """Lavora un customer alla volta, usando gli indici esistenti, senza liste giganti di _id in memoria."""
+    total = await db.vmbackup_jobs.estimated_document_count()
+    customers = [c for c in await db.vmbackup_jobs.distinct("customer_name", {"source": SRC}) if c]
     since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-    days = 0
-    async for g in db.vmbackup_jobs.aggregate([
-            {"$match": {"source": "hornetsecurity-vm", "captured_at": {"$gte": since}}}, {"$sort": {"captured_at": -1}},
-            {"$group": {"_id": {**KEY, "d": {"$substrBytes": ["$captured_at", 0, 10]}}, "doc": {"$first": "$$ROOT"}}}],
-            allowDiskUse=True):
-        days += 1
-        if APPLY:
-            d = {k: v for k, v in g["doc"].items() if k != "_id"}
-            key = f"{d.get('customer_name')}|{d.get('host_name') or ''}|{d.get('vm_name')}"
-            day = g["_id"]["d"]
-            exp = datetime.fromisoformat(day + "T00:00:00+00:00") + timedelta(days=30)
-            await db.vmbackup_history.update_one({"_id": f"{key}|{day}"}, {"$setOnInsert": {
-                **d, "vm_key": key, "day": day, "expire_at": exp}}, upsert=True)
+    vms = to_drop = days = removed = 0
+    for i, cn in enumerate(sorted(customers), 1):
+        groups = [g async for g in db.vmbackup_jobs.aggregate([
+            {"$match": {"source": SRC, "customer_name": cn}},
+            {"$group": {"_id": {"h": "$host_name", "v": "$vm_name"},
+                        "last": {"$max": "$captured_at"}, "n": {"$sum": 1}}}], allowDiskUse=True)]
+        c_drop = sum(g["n"] - 1 for g in groups)
+        vms += len(groups)
+        to_drop += c_drop
+        # storico giornaliero (ultimi 30 giorni): l'ultima lettura di ogni VM per ogni giorno
+        async for g in db.vmbackup_jobs.aggregate([
+                {"$match": {"source": SRC, "customer_name": cn, "captured_at": {"$gte": since}}},
+                {"$sort": {"captured_at": -1}},
+                {"$group": {"_id": {"h": "$host_name", "v": "$vm_name", "d": {"$substrBytes": ["$captured_at", 0, 10]}},
+                            "doc": {"$first": "$$ROOT"}}}], allowDiskUse=True):
+            days += 1
+            if APPLY:
+                d = {k: v for k, v in g["doc"].items() if k != "_id"}
+                key = f"{cn}|{d.get('host_name') or ''}|{d.get('vm_name')}"
+                day = g["_id"]["d"]
+                exp = datetime.fromisoformat(day + "T00:00:00+00:00") + timedelta(days=30)
+                await db.vmbackup_history.update_one({"_id": f"{key}|{day}"}, {"$setOnInsert": {
+                    **d, "vm_key": key, "day": day, "expire_at": exp}}, upsert=True)
+        if APPLY and c_drop:
+            for g in groups:
+                if g["n"] <= 1:
+                    continue
+                q = {"source": SRC, "customer_name": cn, "host_name": g["_id"]["h"], "vm_name": g["_id"]["v"]}
+                r = await db.vmbackup_jobs.delete_many({**q, "captured_at": {"$lt": g["last"]}})
+                removed += r.deleted_count
+                # stessa data ripetuta: tiene solo il documento piu' recente
+                rest = [d["_id"] async for d in db.vmbackup_jobs.find(q, {"_id": 1}).sort("_id", -1)]
+                if len(rest) > 1:
+                    r = await db.vmbackup_jobs.delete_many({"_id": {"$in": rest[1:]}})
+                    removed += r.deleted_count
+        print(f"  [{i}/{len(customers)}] {cn}: {len(groups)} VM, {c_drop} righe in piu'", flush=True)
+    print(f"vmbackup_jobs: circa {total} documenti, {vms} VM -> da togliere {to_drop}")
     print(f"storico giornaliero (30 gg) da conservare: {days} righe VM/giorno")
     if APPLY:
-        for k in range(0, len(drop_ids), 5000):
-            await db.vmbackup_jobs.delete_many({"_id": {"$in": drop_ids[k:k + 5000]}})
-        print(f"  tolti {len(drop_ids)} documenti, restano {await db.vmbackup_jobs.count_documents({'source': 'hornetsecurity-vm'})}")
+        print(f"  tolti {removed} documenti, restano {await db.vmbackup_jobs.count_documents({'source': SRC})}")
 
 
 async def alerts():

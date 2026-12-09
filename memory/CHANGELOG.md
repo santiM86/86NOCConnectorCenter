@@ -6108,3 +6108,4 @@ Risultato: diagnosi backend, WanClientTab, SLA, lista clienti e StatBox ora conc
 - FIX: tv_dashboard.py deduplica all_devices per (client_id, ip) con "reachable wins" poi più recente — stessa regola di devices.py. Ora TV e scheda cliente concordano.
 - Verificato: feed /api/tv/dashboard → vitali down coerenti (0 falsi in preview). Da deployare in produzione per l'effetto pieno.
 - 2026-12-09: backup VM, niente alert per le VM dismesse (nome con "Decommissioned"/"dismessa"/"non riaccendere"); gli alert già aperti si chiudono al poll successivo (caso Galvan).
+- 2026-12-09: script pulizia backup VM (P1.27) riscritto per milioni di righe: un customer alla volta, client senza timeout, niente lista di _id in memoria.
