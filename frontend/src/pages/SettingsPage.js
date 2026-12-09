@@ -207,6 +207,20 @@ export default function SettingsPage() {
             </div>
             <div className="flex items-center justify-between pt-3 border-t border-[var(--bg-border)]">
               <div>
+                <p className="text-[var(--text-primary)] text-xs font-medium">Stato AI</p>
+                <p className="text-[var(--text-muted)] text-[10px] mt-0.5">
+                  Provider e modello attivi, chiamate, token ed errori delle ultime 24h, prova di connessione.
+                </p>
+              </div>
+              <Button size="sm" variant="outline"
+                onClick={() => navigate("/settings/ai-status")}
+                className="rounded-md text-xs h-7 border-[var(--bg-border)] hover:bg-[var(--bg-hover)]"
+                data-testid="open-ai-status-btn">
+                Apri
+              </Button>
+            </div>
+            <div className="flex items-center justify-between pt-3 border-t border-[var(--bg-border)]">
+              <div>
                 <p className="text-[var(--text-primary)] text-xs font-medium">Hornetsecurity 365 Backup</p>
                 <p className="text-[var(--text-muted)] text-[10px] mt-0.5">
                   Monitoraggio backup Microsoft 365 (Mailbox, OneDrive, SharePoint, Teams) per tutti i tenant.

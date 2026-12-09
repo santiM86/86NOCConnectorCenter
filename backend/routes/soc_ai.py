@@ -13,7 +13,7 @@ load_dotenv()
 logger = logging.getLogger("soc_ai")
 router = APIRouter(prefix="/api/ai", tags=["soc-ai"])
 
-from llm_client import UNTRUSTED_RULE, llm_complete, llm_configured, llm_model_label, redact_secrets, untrusted_block  # noqa: E402
+from llm_client import LLMLimitReached, UNTRUSTED_RULE, llm_complete, llm_configured, llm_model_label, redact_secrets, untrusted_block  # noqa: E402
 
 
 async def _check_scope(client_id: str, user: dict) -> dict:
@@ -197,6 +197,8 @@ FORMATO RISPOSTA (JSON):
             "timestamp": analysis_doc["timestamp"],
         }
 
+    except LLMLimitReached as e:
+        raise HTTPException(status_code=429, detail=str(e))
     except Exception as e:
         logger.error(f"AI analysis error: {e}")
         raise HTTPException(status_code=502, detail="Errore nell'analisi AI: il servizio AI non ha risposto correttamente")
