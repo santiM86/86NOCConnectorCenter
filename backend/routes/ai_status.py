@@ -1,14 +1,20 @@
-"""P3.0-A2 Stato AI (solo admin): provider/modello, chiavi presenti si'/no, uso e errori 24h, Prova AI."""
-import os
+"""P3.0-A2 Stato AI (solo admin): provider/modello, chiavi presenti si'/no, uso e errori 24h, Prova AI.
+P3.2: chiavi Anthropic/OpenAI inseribili da ARGUS (cifrate, mai restituite), modelli e limite giornaliero."""
+import re
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
 import llm_client as lc
+from audit import AuditAction
 from database import db
-from deps import get_current_user
+from deps import audit_logger, get_current_user
+
+PROVIDERS = ("anthropic", "openai")
+_MODEL_RX = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
 
 router = APIRouter(prefix="/api/admin/ai", tags=["ai-status"])
 
@@ -18,9 +24,30 @@ def _admin(user: dict) -> None:
         raise HTTPException(status_code=403, detail="Accesso riservato agli amministratori")
 
 
+def _key_info(p: str) -> dict:
+    doc = lc._settings["doc"]
+    src = lc.key_source(p)
+    k = lc.api_key(p) or ""
+    return {"configured": bool(src), "source": src, "last4": k[-4:] if len(k) >= 8 else None,
+            "set_by": doc.get(f"{p}_set_by") if src == "argus" else None,
+            "set_at": doc.get(f"{p}_set_at") if src == "argus" else None}
+
+
+async def _audit(user: dict, details: dict) -> None:
+    await audit_logger.log(AuditAction.AI_SETTINGS_CHANGE, user_id=user.get("id"), user_email=user.get("email"),
+                           ip_address=user.get("_request_ip"), resource_type="ai_settings", details=details)
+
+
+class ConfigIn(BaseModel):
+    model_fast: str | None = None
+    model_deep: str | None = None
+    daily_limit: int | None = Field(default=None, ge=0, le=100000)
+
+
 @router.get("/status")
 async def get_ai_status(current_user: dict = Depends(get_current_user)):
     _admin(current_user)
+    await lc.ensure_settings()
     since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
     rows = await db.llm_usage.find({"at": {"$gte": since}}, {"_id": 0, "expire_at": 0}).sort("at", -1).to_list(5000)
     errs = [r for r in rows if not r.get("ok")]
@@ -28,8 +55,9 @@ async def get_ai_status(current_user: dict = Depends(get_current_user)):
     return {
         "provider": lc.llm_provider(), "model": lc.llm_model() if lc.llm_configured() else None,
         "configured": lc.llm_configured(),
-        "keys": {"anthropic": bool(os.environ.get("ANTHROPIC_API_KEY")), "openai": bool(os.environ.get("OPENAI_API_KEY"))},
-        "forced_provider": os.environ.get("LLM_PROVIDER") or None,
+        "keys": {p: _key_info(p) for p in PROVIDERS},
+        "model_fast": lc.llm_model("fast"), "model_deep": lc.llm_model("deep"),
+        "forced_provider": __import__("os").environ.get("LLM_PROVIDER") or None,
         "max_tokens": lc._max_tokens(), "timeout_s": lc._timeout(),
         "daily_limit": lc.daily_limit(), "calls_today": await lc.calls_today(),
         "last_success": last_ok,
@@ -55,3 +83,68 @@ async def test_ai(current_user: dict = Depends(get_current_user)):
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "ms": int((time.monotonic() - t0) * 1000), "model": lc.llm_model_label(),
                 "error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
+@router.post("/key/{provider}")
+async def save_key(provider: str, request: Request, current_user: dict = Depends(get_current_user)):
+    """Salva e prova: la chiave si salva cifrata SOLO se la prova riesce. Mai restituita."""
+    _admin(current_user)
+    if provider not in PROVIDERS:
+        raise HTTPException(status_code=404, detail="Provider non supportato")
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = None
+    key = str(body.get("key") or "").strip() if isinstance(body, dict) else ""  # validata qui: un 422 di Pydantic rimanderebbe indietro la chiave
+    if not (8 <= len(key) <= 400) or any(c.isspace() for c in key):
+        raise HTTPException(status_code=400, detail="Formato chiave non valido")
+    ok, msg, code = await lc.probe_key(provider, key)
+    if not ok:
+        await _audit(current_user, {"action": "key_rejected", "provider": provider, "http": code})
+        detail = ("Chiave rifiutata dal provider (401): non salvata" if code in (401, 403)
+                  else f"Prova non riuscita, chiave non salvata: {msg}")
+        raise HTTPException(status_code=400, detail=detail)
+    from security import security_manager
+    now = datetime.now(timezone.utc).isoformat()
+    await db.ai_settings.update_one({"_id": "ai"}, {"$set": {
+        f"{provider}_key_enc": security_manager.encrypt_credential(key),
+        f"{provider}_set_by": current_user.get("email"), f"{provider}_set_at": now}}, upsert=True)
+    await lc.refresh_settings()
+    await _audit(current_user, {"action": "key_saved", "provider": provider, "last4": key[-4:]})
+    return {"ok": True, "message": f"Chiave salvata e verificata ({msg})", "key": _key_info(provider)}
+
+
+@router.delete("/key/{provider}")
+async def delete_key(provider: str, current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    if provider not in PROVIDERS:
+        raise HTTPException(status_code=404, detail="Provider non supportato")
+    await db.ai_settings.update_one({"_id": "ai"}, {"$unset": {
+        f"{provider}_key_enc": "", f"{provider}_set_by": "", f"{provider}_set_at": ""}})
+    await lc.refresh_settings()
+    await _audit(current_user, {"action": "key_removed", "provider": provider})
+    return {"ok": True, "key": _key_info(provider)}
+
+
+@router.put("/config")
+async def save_config(body: ConfigIn, current_user: dict = Depends(get_current_user)):
+    """Modello veloce/profondo e limite giornaliero (vuoto = torna al .env/default)."""
+    _admin(current_user)
+    data = body.model_dump()
+    set_, unset = {}, {}
+    for f in ("model_fast", "model_deep"):
+        v = (data[f] or "").strip()
+        if v and not _MODEL_RX.match(v):
+            raise HTTPException(status_code=422, detail=f"Nome modello non valido: {f}")
+        (set_.__setitem__(f, v) if v else unset.__setitem__(f, ""))
+    if data["daily_limit"] is None:
+        unset["daily_limit"] = ""
+    else:
+        set_["daily_limit"] = data["daily_limit"]
+    upd = {"$set": {**set_, "config_by": current_user.get("email"), "config_at": datetime.now(timezone.utc).isoformat()}}
+    if unset:
+        upd["$unset"] = unset
+    await db.ai_settings.update_one({"_id": "ai"}, upd, upsert=True)
+    await lc.refresh_settings()
+    await _audit(current_user, {"action": "config_saved", **set_, "reset": list(unset)})
+    return {"ok": True, "model_fast": lc.llm_model("fast"), "model_deep": lc.llm_model("deep"), "daily_limit": lc.daily_limit()}

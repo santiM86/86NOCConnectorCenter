@@ -8,6 +8,7 @@ from typing import Optional, Dict, Any
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 from enum import Enum
+import retention
 
 class AuditAction(str, Enum):
     # Authentication
@@ -16,6 +17,7 @@ class AuditAction(str, Enum):
     LOGOUT = "logout"
     REGISTER = "register"
     PASSWORD_CHANGE = "password_change"
+    AI_SETTINGS_CHANGE = "ai_settings_change"
     TWO_FA_ENABLED = "2fa_enabled"
     TWO_FA_DISABLED = "2fa_disabled"
     TWO_FA_VERIFIED = "2fa_verified"
@@ -113,7 +115,8 @@ class AuditLogger:
             "resource_id": resource_id,
             "details": details or {},
             "success": success,
-            "severity": severity
+            "severity": severity,
+            "expire_at": retention.expire_at("audit_logs"),
         }
         
         try:
