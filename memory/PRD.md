@@ -10105,3 +10105,7 @@ Health null è normale HPE (usa i sottosistemi).
 - B2: indici managed_agents(agent_id), (client_id, role), last_heartbeat_at; vital_offline_state(client_id, ip); alerts(source_type, vm_customer, status). Test tests/test_indexes_b2.py 6/6.
 - B3: comando scripts/b3_alerts_id_dups.mongosh.js (sola lettura). Indice univoco solo dopo l'output.
 - Prossimi: B3 indice univoco -> B4 N+1 Panoramica/dorsale -> B5 /api/devices paginato; device_ping_history a 14 giorni dopo che il riepilogo giornaliero e' popolato.
+## 2026-12-09 P3.1 AI A COSTO MINIMO: PROGETTO INVIATO, in attesa di conferma e volumi reali
+- Stato attuale: tutte le chiamate usano un solo modello (LLM_MODEL, default claude-sonnet-5-5), max_tokens 4096 fisso, nessuna cache, nessun costo registrato. iLO auto e' gia' a evento (nuovi eventi warn+ non riparati, debounce 6h, prima popolazione esclusa); mancano manutenzione e "eventi gia' analizzati" (events_hash). Indagine incidenti automatica solo per high/critical nuovi. Porte e SOC solo manuali. Nessun report usa l'AI oggi. ai_feedback esiste (correct true/false).
+- Comando volumi: scripts/p31_ai_volumes.mongosh.js
+- Piano a punti: P3.1-1 llm_client (livelli fast/deep, JSON, tetti input/output, cache_control, prezzi + costo in llm_usage, budget EUR con Telegram 80% e blocco 100%, escalation una volta) -> P3.1-2 cache impronte + regole/KB prima + feedback utile -> KB -> P3.1-3 le 4 funzioni -> P3.1-4 Batch -> P3.1-5 set di qualita' Haiku vs Sonnet -> P3.1-6 Stato AI costi.
