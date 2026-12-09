@@ -3911,7 +3911,9 @@ function AlertsTab({ alerts: firstPage, total, navigate, clientId, clientName, o
     try {
       const { data } = await axios.get(`${API}/alerts?client_id=${clientId}&status=active&sort_by=severity&limit=100&skip=${alerts.length}`);
       setMore(m => { const seen = new Set([...firstPage, ...m].map(x => x.id)); return [...m, ...(data || []).filter(x => !seen.has(x.id))]; });
-    } catch { toast.error("Errore nel caricamento alert"); } finally { setLoadingMore(false); }
+    } catch (e) {
+      toast.error(`Errore nel caricamento alert: ${e?.response?.status || ""} ${e?.response?.data?.detail || e?.message || ""}`.trim());
+    } finally { setLoadingMore(false); }
   };
   // v3.8.31: ordinamento alert client-side (default: data desc)
   const SEV_RANK = { critical: 4, high: 3, medium: 2, low: 1 };
