@@ -971,6 +971,11 @@ async def startup_event():
     except Exception as e:
         logger.warning(f"Nonce TTL index warning: {e}")
 
+    # P3.2: impostazioni AI (chiavi cifrate da Stato AI) rilette da ogni worker
+    import asyncio as _aio_llm
+    import llm_client as _llm
+    _aio_llm.create_task(_llm.settings_loop())
+
     # P1.9: i loop in background girano SOLO sul worker leader (lock MongoDB a scadenza)
     import asyncio as _asyncio
     import leader_lock

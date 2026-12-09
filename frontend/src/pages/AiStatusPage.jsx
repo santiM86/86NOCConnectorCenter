@@ -3,6 +3,7 @@ import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { Brain, ArrowLeft, Play, ArrowClockwise } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { AiKeyBox, AiConfigBox } from "@/components/AiKeySettings";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/admin/ai`;
 const fmt = (v) => (v ? new Date(v).toLocaleString("it-IT") : "mai");
@@ -48,8 +49,9 @@ export default function AiStatusPage() {
       <div className="noc-panel p-4">
         <Row label="Stato" tid="ai-status-configured">{st.configured ? <span className="text-emerald-400">attiva</span> : <span className="text-red-400">non disponibile (nessuna chiave)</span>}</Row>
         <Row label="Provider e modello" tid="ai-status-model">{st.configured ? `${st.provider} / ${st.model}` : "—"}</Row>
-        <Row label="Chiave Anthropic presente" tid="ai-status-key-anthropic"><Yes on={st.keys?.anthropic} /></Row>
-        <Row label="Chiave OpenAI presente" tid="ai-status-key-openai"><Yes on={st.keys?.openai} /></Row>
+        <Row label="Modello veloce · profondo" tid="ai-status-tiers">{st.model_fast} · {st.model_deep}</Row>
+        <Row label="Chiave Anthropic presente" tid="ai-status-key-anthropic"><Yes on={st.keys?.anthropic?.configured} /></Row>
+        <Row label="Chiave OpenAI presente" tid="ai-status-key-openai"><Yes on={st.keys?.openai?.configured} /></Row>
         <Row label="Ultima chiamata riuscita" tid="ai-status-last-ok">{st.last_success ? `${fmt(st.last_success.at)} · ${st.last_success.feature}` : "mai"}</Row>
         <Row label="Chiamate ultime 24h" tid="ai-status-calls">{st.calls_24h}</Row>
         <Row label="Errori ultime 24h" tid="ai-status-errors"><span className={st.errors_24h ? "text-red-400" : ""}>{st.errors_24h}</span></Row>
@@ -60,6 +62,9 @@ export default function AiStatusPage() {
           {Object.entries(st.by_feature_24h || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") || "—"}
         </Row>
       </div>
+      <AiKeyBox p="anthropic" label="Anthropic" info={st.keys?.anthropic} onChange={load} />
+      <AiKeyBox p="openai" label="OpenAI" info={st.keys?.openai} onChange={load} />
+      <AiConfigBox key={`${st.model_fast}|${st.model_deep}|${st.daily_limit}`} st={st} onChange={load} />
       {st.recent_errors?.length > 0 && (
         <div className="noc-panel p-4 text-xs space-y-1" data-testid="ai-status-recent-errors">
           <div className="text-[var(--text-muted)] mb-1">Ultimi errori</div>

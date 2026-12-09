@@ -82,7 +82,7 @@ async def main():
 
     from routes import ai_status
     st = await ai_status.get_ai_status({"role": "admin"})
-    assert st["provider"] == "openai" and st["keys"] == {"anthropic": False, "openai": True}
+    assert st["provider"] == "openai" and not st["keys"]["anthropic"]["configured"] and st["keys"]["openai"]["source"] == "env"
     assert "sk-test" not in str(st) and st["calls_24h"] >= 2 and st["errors_24h"] >= 1
     ok += 1
     print("7. Stato AI: provider, chiavi si'/no (mai il valore), chiamate ed errori 24h OK")
