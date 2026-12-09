@@ -699,7 +699,25 @@ async def list_vm_customers(current_user: dict = Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 # Alert fan-out to main alerts collection
 # ---------------------------------------------------------------------------
+# VM dismesse: chi le spegne apposta le rinomina ("Decommissioned 211025 - ...", "non riaccendere").
+# Il loro backup "non aggiornato" e' normale: niente alert, e quelli gia' aperti si chiudono.
+_DISMESSA_RE = re.compile(r"decommission|dismess|non\s+riaccendere|do\s+not\s+power\s+on", re.IGNORECASE)
+
+
+def _is_vm_dismessa(vm_name: str) -> bool:
+    return bool(_DISMESSA_RE.search(vm_name or ""))
+
+
 async def _emit_vm_alert(client_id: str, vm: dict, severity: str, reason: str, now_iso: str) -> None:
+    if _is_vm_dismessa(vm.get("vm_name")):
+        key = _vm_key(vm["customer_name"], vm.get("host_name") or "", vm["vm_name"])
+        await db.alerts.update_many(
+            {"client_id": client_id, "source_type": "backup", "status": {"$in": ["active", "acknowledged"]},
+             **_same_vm_query(key, vm["customer_name"], vm.get("host_name") or "", vm["vm_name"])},
+            {"$set": {"status": "resolved", "resolved_at": now_iso, "resolution_reason": "vm_dismessa",
+                      "resolution_note": "VM dismessa (nome con Decommissioned/non riaccendere): backup non richiesto"}},
+        )
+        return
     key = _vm_key(vm["customer_name"], vm.get("host_name") or "", vm["vm_name"])
     alert_id = _vm_alert_id(client_id, key)
     title_reason = {
