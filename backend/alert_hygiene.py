@@ -234,8 +234,9 @@ async def send_daily_summary(db) -> bool:
                 durations.append((r - c).total_seconds() / 60.0)
         avg_str = _fmt_minutes(sum(durations) / len(durations)) if durations else "—"
 
-        active_crit = await db.alerts.count_documents({"status": "active", "severity": "critical"})
-        active_high = await db.alerts.count_documents({"status": "active", "severity": "high"})
+        import alert_counts
+        _t = alert_counts.totals(await alert_counts.counts_by_client(db))
+        active_crit, active_high = _t["critical"], _t["high"]
 
         data_str = now_local.strftime("%d/%m/%Y")
         text = (

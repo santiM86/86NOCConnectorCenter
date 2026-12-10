@@ -30,11 +30,8 @@ async def _degraded_overview(error: str) -> dict:
         return {"total": 0, "online": 0, "offline": 0, "stale": 0, "unknown": 0,
                 "vital_total": 0, "vital_online": 0, "vital_offline": 0, "vital_stale": 0}
     clients = await db.clients.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(2000)
-    alerts_by_client: dict = defaultdict(lambda: {"critical": 0, "high": 0, "medium": 0, "low": 0, "total": 0})
-    async for r in db.alerts.aggregate([{"$match": {"status": "active"}}, {"$group": {"_id": {"c": "$client_id", "s": "$severity"}, "n": {"$sum": 1}}}]):
-        a = alerts_by_client[r["_id"].get("c")]
-        a[r["_id"].get("s") or "low"] = a.get(r["_id"].get("s") or "low", 0) + r["n"]
-        a["total"] += r["n"]
+    import alert_counts
+    alerts_by_client: dict = await alert_counts.counts_by_client(db)
     result = []
     for c in clients:
         cid = c.get("id")
@@ -113,12 +110,9 @@ async def _compute_clients_overview() -> dict:
     wan_targets = await db.wan_targets.find({"enabled": True}, {"_id": 0}).to_list(1000)
     wan_results_raw = await db.wan_probe_results.find({}, {"_id": 0}).to_list(5000)
 
-    # P1.15: conteggi per (cliente, dispositivo, severita') senza tetto; dettaglio = ultimi alert per cliente
-    active_alert_groups = await db.alerts.aggregate([
-        {"$match": {"status": "active"}},
-        {"$group": {"_id": {"c": "$client_id", "d": {"$toLower": {"$trim": {"input": {"$ifNull": ["$device_name", ""]}}}},
-                            "s": {"$toLower": {"$ifNull": ["$severity", "low"]}}}, "n": {"$sum": 1}}},
-    ], allowDiskUse=True).to_list(None)
+    # BLOCCO 1d: conteggi dalla funzione unica (uguali a pagina cliente, TV e Telegram)
+    import alert_counts
+    _counts = await alert_counts.counts_by_client(db)
 
     # P1.24: niente piu' db.devices (collezione legacy): un suo vecchio "active" mascherava vitali senza dati.
     devices: list = []
@@ -247,20 +241,8 @@ async def _compute_clients_overview() -> dict:
             wan_targets_by_client[cid] = []
         wan_targets_by_client[cid].append(t)
 
-    alerts_by_client = defaultdict(lambda: {"critical": 0, "high": 0, "medium": 0, "low": 0, "total": 0})
+    alerts_by_client = defaultdict(alert_counts.empty, _counts)
     alerts_detail_by_client = defaultdict(list)
-    # v3.8.29 FIX: gestione severity sconosciute (es. "info", "notice", null)
-    # senza far crashare l'endpoint con KeyError. Il counter di severity custom
-    # viene aggiunto dinamicamente al dict.
-    for g in active_alert_groups:
-        cid, adev, sev = g["_id"].get("c"), g["_id"].get("d") or "", g["_id"].get("s") or "low"
-        # VITAL-ONLY: conta solo gli alert di dispositivi VITALI (quelli senza device_name sono di sito/cliente)
-        if adev and adev not in (vital_names_by_client.get(cid) or set()):
-            continue
-        if sev not in alerts_by_client[cid]:
-            alerts_by_client[cid][sev] = 0
-        alerts_by_client[cid][sev] += g["n"]
-        alerts_by_client[cid]["total"] += g["n"]
     for cid in list(alerts_by_client):
         vset = vital_names_by_client.get(cid) or set()
         async for a in db.alerts.find({"client_id": cid, "status": "active"},

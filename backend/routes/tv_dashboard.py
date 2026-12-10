@@ -378,18 +378,8 @@ async def _compute_tv_dashboard():
     # Conteggi esatti per cliente/severità su TUTTI gli alert attivi
     counts_by_client: dict = {}
     try:
-        _agg = await db.alerts.aggregate([
-            {"$match": {"status": "active"}},
-            {"$group": {"_id": {"c": "$client_id", "s": "$severity"}, "n": {"$sum": 1}}},
-        ]).to_list(None)
-        for _row in _agg:
-            _cid = _row["_id"].get("c")
-            _sev = _row["_id"].get("s") or "low"
-            _n = _row.get("n", 0)
-            _d = counts_by_client.setdefault(_cid, {"critical": 0, "high": 0, "medium": 0, "low": 0, "total": 0})
-            if _sev in _d:
-                _d[_sev] += _n
-            _d["total"] += _n
+        import alert_counts  # BLOCCO 1d: funzione unica di conteggio
+        counts_by_client = await alert_counts.counts_by_client(db)
     except Exception as _ae:
         logger.debug(f"alert count aggregation failed: {_ae}")
 

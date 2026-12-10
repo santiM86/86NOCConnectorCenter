@@ -250,8 +250,13 @@ async def root():
     }
 
 @app.get("/api/health")
-async def health():
-    return {"status": "healthy"}
+@limiter.limit("120/minute")
+async def health(request: Request):
+    """BLOCCO 1a: pubblico, per UptimeRobot (parola chiave "ok":true). 503 se DB o Alert Engine fermi."""
+    import health as _health
+    from fastapi.responses import JSONResponse
+    h = await _health.compute(db)
+    return JSONResponse(h, status_code=200 if h["ok"] else 503)
 
 
 @app.get("/api/health/detailed")

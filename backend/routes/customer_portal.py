@@ -96,8 +96,9 @@ async def customer_dashboard(request: Request):
     client_id = payload["client_id"]
     client = await db.clients.find_one({"id": client_id}, {"_id": 0})
     devices_count = await db.managed_devices.count_documents({"client_id": client_id})
-    alerts_active = await db.alerts.count_documents({"client_id": client_id, "status": "active"})
-    alerts_critical = await db.alerts.count_documents({"client_id": client_id, "status": "active", "severity": "critical"})
+    import alert_counts
+    _ac = await alert_counts.counts_for_client(db, client_id)
+    alerts_active, alerts_critical = _ac["total"], _ac["critical"]
     incidents_open = await db.incidents.count_documents({"client_id": client_id, "status": {"$in": ["open", "investigating", "identified", "in_progress"]}})
     recent_cursor = db.alerts.find(
         {"client_id": client_id},

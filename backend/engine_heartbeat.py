@@ -60,16 +60,42 @@ async def stale_loops(db, now: Optional[datetime] = None) -> List[str]:
     return out
 
 
-async def _ping_external(stale: List[str]) -> None:
-    url = (os.environ.get("HEALTHCHECK_PING_URL") or "").strip()
-    if not url:
-        return
+async def heartbeat_url(db) -> str:
+    """BLOCCO 1c: URL heartbeat inserito da Stato sistema (cifrato), altrimenti HEALTHCHECK_PING_URL."""
+    try:
+        doc = await db.ops_settings.find_one({"_id": "heartbeat"}) or {}
+        if doc.get("url_enc"):
+            from security import security_manager
+            return security_manager.decrypt_credential(doc["url_enc"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("heartbeat url non leggibile: %s", type(e).__name__)
+    return (os.environ.get("HEALTHCHECK_PING_URL") or "").strip()
+
+
+async def ping_url(url: str, fail: bool = False) -> tuple:
+    """(ok, codice HTTP o errore) senza mai riportare l'URL (contiene il codice segreto del check)."""
     try:
         import httpx
         async with httpx.AsyncClient(timeout=10) as c:
-            await c.get(url.rstrip("/") + ("/fail" if stale else ""))
+            r = await c.get(url.rstrip("/") + ("/fail" if fail else ""))
+        return 200 <= r.status_code < 300, f"HTTP {r.status_code}"
     except Exception as e:  # noqa: BLE001
-        logger.warning("healthcheck ping failed: %s", e)
+        return False, type(e).__name__
+
+
+async def _ping_external(stale: List[str], db=None) -> None:
+    url = await heartbeat_url(db) if db is not None else (os.environ.get("HEALTHCHECK_PING_URL") or "").strip()
+    if not url:
+        return
+    ok, info = await ping_url(url, fail=bool(stale))
+    if not ok:
+        logger.warning("healthcheck ping failed: %s", info)
+    if db is not None:
+        try:
+            await db.engine_heartbeats.update_one({"_id": "external_ping"}, {"$set": {
+                "at": datetime.now(timezone.utc).isoformat(), "ok": ok, "info": info, "fail_sent": bool(stale)}}, upsert=True)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def check_tick(db, now: Optional[datetime] = None) -> List[str]:
@@ -92,7 +118,7 @@ async def check_tick(db, now: Optional[datetime] = None) -> List[str]:
         await send_telegram_text(db, "✅ <b>ARGUS: motore alert ripartito</b> — tutti i loop battono di nuovo.")
         await db.engine_heartbeats.update_one({"_id": "deadman_state"}, {"$set": {
             "alerting": False, "recovered_at": now.isoformat(), "stale": []}})
-    await _ping_external(stale)
+    await _ping_external(stale, db)
     return stale
 
 
@@ -105,7 +131,7 @@ async def status(db) -> dict:
         "leader_at": (beats.get("leader") or {}).get("at"),
         "stale": await stale_loops(db, now),
         "stale_minutes": STALE_MINUTES,
-        "external_ping": bool((os.environ.get("HEALTHCHECK_PING_URL") or "").strip()),
+        "external_ping": bool(await heartbeat_url(db)),
         "email_configured": bool(os.environ.get("SENDGRID_API_KEY") and os.environ.get("SENDER_EMAIL")),
         "silent_errors": await silent_errors.summary(db),
     }
