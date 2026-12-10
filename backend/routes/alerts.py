@@ -282,6 +282,14 @@ async def update_alert(alert_id: str, update: AlertUpdate, current_user: dict = 
     await db.alerts.update_one({"id": alert_id}, {"$set": update_data})
     updated_alert = await db.alerts.find_one({"id": alert_id}, {"_id": 0})
     await manager.broadcast({"type": "alert_updated", "alert": updated_alert})
+    try:  # BLOCCO T2: stato anche sul messaggio Telegram originale
+        import telegram_threads as _tt
+        if update.status == "acknowledged":
+            await _tt.on_ack(db, [alert_id], current_user.get("name") or current_user.get("email"))
+        elif update.status == "resolved":
+            await _tt.on_manual_close(db, alert_id, current_user.get("name") or current_user.get("email"))
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).debug("telegram status edit failed: %s", e)
     await audit_logger.log(
         AuditAction.UPDATE_ALERT, user_id=current_user["id"], user_email=current_user["email"],
         ip_address=current_user.get("_request_ip"),

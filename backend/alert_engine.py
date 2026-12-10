@@ -90,11 +90,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "telegram_quiet_end": "07:00",
     # Digest mattutino "Cosa è DOWN" (orario configurabile, Europe/Rome)
     "morning_digest_enabled": True,
-    "morning_digest_time": "07:00",
+    "morning_digest_time": "08:00",
+    "morning_digest_days": [0, 1, 2, 3, 4, 5],  # BLOCCO T: lun-sab (0=lunedì)
+    # BLOCCO T: canale per gravità ({critical: chat, high: chat, ...}; vuoto = chat predefinita)
+    "telegram_routes": {},
+    # BLOCCO T: le ore silenziose valgono solo per queste gravità
+    "telegram_quiet_severities": ["medium", "low", "info"],
     # Anti-intasamento Telegram: raggruppa per cliente ogni N min; cancella i
     # messaggi N min dopo il rientro (0 = disattivo).
     "telegram_batch_enabled": True,
-    "telegram_batch_minutes": 5,
+    "telegram_batch_minutes": 2,
     "telegram_autodelete_resolved_minutes": 10,
 }
 
@@ -247,7 +252,8 @@ async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
             return False
     # Quiet hours: accoda gli alert non-"down" per il riepilogo di fine finestra.
     # I guasti hardware fisici (instant) bypassano SEMPRE le quiet hours.
-    if _in_quiet_hours(cfg) and not _instant:
+    _quiet_sev = [str(x).lower() for x in (cfg.get("telegram_quiet_severities") or [])]
+    if _in_quiet_hours(cfg) and not _instant and str(alert_doc.get("severity") or "").lower() in _quiet_sev:
         try:
             await db.telegram_quiet_queue.insert_one({
                 "id": str(uuid.uuid4()),
@@ -263,7 +269,6 @@ async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
             logger.debug("quiet-queue insert failed: %s", e)
         return "queued"
     try:
-        from telegram_notifier import send_alert_telegram
         # Nome cliente SEMPRE presente: fallback dal DB se assente nell'alert_doc
         client_name = alert_doc.get("client_name")
         if not client_name and alert_doc.get("client_id"):
@@ -280,24 +285,11 @@ async def notify_alert_telegram(db, alert_doc: Dict[str, Any]) -> bool:
             if alert_doc.get("id"):
                 await db.alerts.update_one({"id": alert_doc["id"]}, {"$set": {"telegram_notified": True, "telegram_batched": True}})
             return "batched"
-        _res = await send_alert_telegram(
-            db,
-            title=alert_doc.get("title", "Alert"),
-            message=alert_doc.get("message", ""),
-            severity=alert_doc.get("severity", "high"),
-            chat_id=cfg.get("telegram_chat_id") or None,
-            token=cfg.get("telegram_bot_token") or None,
-            client_name=client_name,
-            device_name=alert_doc.get("device_name") or alert_doc.get("device_ip"),
-        )
-        try:
-            from telegram_batcher import record_message as _tg_record
-            await _tg_record(db, _res, [alert_doc.get("id")], kind="alert")
-        except Exception as _se:  # noqa: BLE001
-            silent_errors.note("alert_engine.notify_alert_telegram", _se)
+        import telegram_threads as _tt
+        _res = await _tt.send_alert(db, cfg, alert_doc, client_name)
         # Marca l'alert come "notificato su Telegram": serve per inviare UN SOLO
         # messaggio di rientro alla risoluzione (evita chat intasata).
-        if not (_res or {}).get("success"):
+        if _res is not True and not (isinstance(_res, dict) and _res.get("success")):
             logger.warning("notify_alert_telegram: invio fallito (%s) per %s", (_res or {}).get("error") or _res,
                            alert_doc.get("title"))
             return False
@@ -327,7 +319,6 @@ async def notify_recovery_telegram(db, alert_doc: Dict[str, Any], detail: str = 
     if "telegram" not in channels or not cfg.get("telegram_enabled"):
         return False
     try:
-        from telegram_notifier import send_alert_telegram
         client_name = alert_doc.get("client_name")
         if not client_name and alert_doc.get("client_id"):
             try:
@@ -335,32 +326,14 @@ async def notify_recovery_telegram(db, alert_doc: Dict[str, Any], detail: str = 
                 client_name = (c or {}).get("name")
             except Exception:
                 client_name = None
-        orig_title = alert_doc.get("title", "Alert")
         # Alert ancora in coda (mai inviato) → rientrato prima del flush: elimina
         # dalla coda e NON inviare nulla (zero rumore per flap brevi).
         if alert_doc.get("id"):
             _pend = await db.telegram_outbox.delete_many({"alert_id": alert_doc["id"], "sent": False})
             if _pend.deleted_count:
                 return True
-        msg = detail.strip() if detail else "La condizione è rientrata (problema risolto)."
-        dur = _outage_duration_str(alert_doc.get("created_at"), alert_doc.get("resolved_at"))
-        if dur:
-            msg += f"\nDisservizio durato {dur}."
-        _rres = await send_alert_telegram(
-            db,
-            title=f"RIENTRATO: {orig_title}",
-            message=msg,
-            severity="recovery",
-            chat_id=cfg.get("telegram_chat_id") or None,
-            token=cfg.get("telegram_bot_token") or None,
-            client_name=client_name,
-            device_name=alert_doc.get("device_name") or alert_doc.get("device_ip"),
-        )
-        try:
-            from telegram_batcher import record_message as _tg_record
-            await _tg_record(db, _rres, [alert_doc.get("id")], kind="recovery")
-        except Exception as _se:  # noqa: BLE001
-            silent_errors.note("alert_engine.notify_recovery_telegram", _se)
+        import telegram_threads as _tt
+        await _tt.on_recovery(db, cfg, {**alert_doc, "client_name": client_name}, detail or "")
         return True
     except Exception as e:  # noqa: BLE001
         logger.debug("notify_recovery_telegram failed: %s", e)
@@ -629,210 +602,52 @@ async def run_backbone_watchdog(db, cfg_global: Dict[str, Any]) -> dict:
 
 
 async def morning_status_digest(db) -> dict:
-    """Riepilogo mattutino (07:00): elenca SOLO ciò che è DOWN (dispositivi vitali
-    spenti, siti/WAN giù, guasti operatori). NIENTE alert 'critici' generici
-    (backup, CVE, ecc.). Per ogni voce mostra da QUANDO è giù."""
+    """BLOCCO T5: riepilogo mattutino breve. Per cliente gli alert critici/alti aperti
+    (ordinati per gravità, con chi li ha presi in carico) + quanti si sono risolti nella notte."""
     try:
         cfg = await get_config(db)
     except Exception:
         return {"sent": 0}
     if "telegram" not in (cfg.get("channels") or []) or not cfg.get("telegram_enabled"):
         return {"sent": 0, "reason": "telegram_off"}
-    time_lbl = cfg.get("morning_digest_time") or "07:00"
-
+    import telegram_cards as _tc
+    from telegram_notifier import send_telegram_text, route_chat
     from zoneinfo import ZoneInfo
-    from datetime import timedelta as _td
-    _TZ = ZoneInfo("Europe/Rome")
-
-    # Finestra "NOTTE": dall'ultima occorrenza dell'orario di inizio fascia silenziosa
-    # (telegram_quiet_start, default 22:00) fino ad ora. Così al risveglio ricevi SOLO
-    # ciò che è andato down durante la notte, non lo storico dei giorni precedenti.
-    _now_loc = datetime.now(_TZ)
+    _now_loc = datetime.now(ZoneInfo("Europe/Rome"))
     try:
-        _qh, _qm = str(cfg.get("telegram_quiet_start") or "22:00").split(":")
-        _qh, _qm = int(_qh), int(_qm)
+        _qh, _qm = (int(x) for x in str(cfg.get("telegram_quiet_start") or "22:00").split(":"))
     except Exception:
         _qh, _qm = 22, 0
     _night = _now_loc.replace(hour=_qh, minute=_qm, second=0, microsecond=0)
     if _night > _now_loc:
-        _night = _night - _td(days=1)
-    night_start_iso = _night.astimezone(timezone.utc).isoformat()
-    night_lbl = _night.strftime("%H:%M")
+        _night -= timedelta(days=1)
+    rows = await morning_digest_rows(db)
+    resolved_night = await db.alerts.count_documents({
+        "status": "resolved", "resolved_at": {"$gte": _night.astimezone(timezone.utc).isoformat()}})
+    body = _tc.fmt_morning(rows, resolved_night, f"{_now_loc:%d/%m %H:%M}")
+    res = await send_telegram_text(db, body, chat_id=route_chat(cfg, "low"),
+                                   token=cfg.get("telegram_bot_token") or None)
+    logger.info("[telegram] riepilogo mattutino: %d clienti, %d risolti nella notte", len(rows), resolved_night)
+    return {"sent": 1 if res.get("success") else 0, "clients": len(rows), "resolved_night": resolved_night}
 
-    def _down_since(created_at):
-        """(orario HH:MM, durata leggibile) da un ISO/created_at, o (None, None)."""
-        if not created_at:
-            return None, None
-        try:
-            dt = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-        except Exception:
-            return None, None
-        now = datetime.now(timezone.utc)
-        mins = max(0, int((now - dt).total_seconds() // 60))
-        h, m = divmod(mins, 60)
-        if h >= 48:
-            d, hh = divmod(h, 24)
-            dur = f"{d}g {hh}h"
-        else:
-            dur = (f"{h}h {m}m" if h else f"{m}m")
-        loc = dt.astimezone(_TZ)
-        now_loc = datetime.now(_TZ)
-        when = loc.strftime("%H:%M") if loc.date() == now_loc.date() else loc.strftime("%d/%m %H:%M")
-        return when, dur
 
-    _DOWN_KW = ("down", "offline", "blackout", "power", "isolat", "vital",
-                "liveness", "reach", "situation", "external_monitor", "isp_outage",
-                "connector", "wan", "host_down", "agent")
-    _EXCLUDE_KW = ("backup", "kev", "cve", "vuln", "datto_sync", "patch",
-                   "cert", "disk", "license", "sync_stale")
-
-    def _is_down_alert(a):
-        st = (a.get("source_type") or "").lower()
-        ti = (a.get("title") or "").lower()
-        if any(x in st for x in _EXCLUDE_KW):
-            return False
-        return any(k in (st + " " + ti) for k in _DOWN_KW)
-
-    active = await db.alerts.find(
-        {"status": "active", "created_at": {"$gte": night_start_iso}},
-        {"_id": 0, "client_id": 1, "client_name": 1, "source_type": 1, "title": 1,
-         "device_name": 1, "device_ip": 1, "created_at": 1, "affected_clients": 1},
-    ).to_list(3000)
-
-    # SOLO down avvenuti DURANTE LA NOTTE (created_at nella finestra notturna)
-    down = [a for a in active if _is_down_alert(a) and (a.get("created_at") or "") >= night_start_iso]
-    # separa gli outage operatore (multi-cliente) dal resto
-    operator_outages = [a for a in down if "isp_outage" in (a.get("source_type") or "").lower()]
-    device_downs = [a for a in down if a not in operator_outages]
-
-    # RIENTRATI nella notte: down-type risolti nella stessa finestra notturna
-    resolved = await db.alerts.find(
-        {"status": "resolved", "resolved_at": {"$gte": night_start_iso}},
-        {"_id": 0, "client_id": 1, "client_name": 1, "source_type": 1, "title": 1,
-         "device_name": 1, "device_ip": 1, "resolved_at": 1},
-    ).to_list(2000)
-    recovered = [a for a in resolved if _is_down_alert(a)]
-
-    # risolvi nomi clienti (fix UUID) — include anche i rientrati
-    cids = list({a.get("client_id") for a in (device_downs + recovered) if a.get("client_id")})
-    cmap = {}
-    if cids:
-        for c in await db.clients.find({"id": {"$in": cids}}, {"_id": 0, "id": 1, "name": 1}).to_list(2000):
-            cmap[c["id"]] = c.get("name")
-
-    def _client_label(a):
-        cid = a.get("client_id")
-        return (cmap.get(cid) or a.get("client_name")
-                or (f"Cliente {str(cid)[:8]}" if cid else "—"))
-
-    def _item_label(a):
-        nm = (a.get("device_name") or "").strip()
-        if not nm:
-            nm = (a.get("device_ip") or "").strip()
-        if not nm:
-            # ripulisci il titolo (es. "WAN Firewall: OFFLINE" → "WAN Firewall")
-            t = (a.get("title") or "elemento").strip()
-            for sep in (":", " — ", " - "):
-                if sep in t:
-                    t = t.split(sep)[0].strip()
-            nm = t
-        return nm
-
-    # ---- Aggregazione per elemento (cliente, item): conta i flap notturni ----
-    FLAP_MIN = 3  # >= 3 eventi nella notte = instabile (flapping)
-
-    def _key(a):
-        return (_client_label(a), _item_label(a))
-
-    agg = {}
-    for a in device_downs:
-        e = agg.setdefault(_key(a), {"down": 0, "rec": 0, "first_down": None, "last_rec": None, "vital": False})
-        e["down"] += 1
-        ca = a.get("created_at") or ""
-        if e["first_down"] is None or ca < e["first_down"]:
-            e["first_down"] = ca
-        if "vital" in (a.get("source_type") or "").lower():
-            e["vital"] = True
-    for a in recovered:
-        e = agg.setdefault(_key(a), {"down": 0, "rec": 0, "first_down": None, "last_rec": None, "vital": False})
-        e["rec"] += 1
-        ra = a.get("resolved_at") or ""
-        if e["last_rec"] is None or ra > e["last_rec"]:
-            e["last_rec"] = ra
-
-    still_down, unstable, recovered_stable = [], [], []
-    for (cli, item), e in agg.items():
-        total = e["down"] + e["rec"]
-        currently_down = e["down"] > 0
-        if total >= FLAP_MIN:
-            unstable.append((cli, item, total, currently_down, e))
-        elif currently_down:
-            still_down.append((cli, item, e))
-        else:
-            recovered_stable.append((cli, item))
-
-    total_down = len(device_downs)
-    n_down = len(still_down) + len(operator_outages)
-    n_unstable = len(unstable)
-    n_rec = len(recovered_stable)
-    rec_clients = len({c for (c, _i) in recovered_stable})
-
-    if not still_down and not unstable and not operator_outages and not recovered_stable:
-        body = (f"☀️ <b>Buongiorno · ARGUS</b> ({time_lbl}) — notte dalle {night_lbl}\n"
-                "Tutto tranquillo, nessun evento nella notte. ✅")
-    else:
-        # TL;DR in cima per lettura in 5 secondi
-        tldr = []
-        if n_down:
-            tldr.append(f"🔴 {n_down} ancora giù")
-        if n_unstable:
-            tldr.append(f"⚠️ {n_unstable} instabile" + ("" if n_unstable == 1 else "/i"))
-        if n_rec:
-            tldr.append(f"✅ {n_rec} rientrati")
-        lines = [f"☀️ <b>Buongiorno · ARGUS</b> ({time_lbl}) — notte dalle {night_lbl}",
-                 " · ".join(tldr) if tldr else "Nessun problema in corso ✅"]
-
-        # 🔴 ANCORA GIÙ ADESSO (azionabile: i tecnici ci lavorano appena arrivati)
-        if still_down or operator_outages:
-            lines.append(f"\n🔴 <b>ANCORA GIÙ ADESSO ({len(still_down) + len(operator_outages)})</b>")
-            for (cli, item, e) in sorted(still_down, key=lambda x: str(x[2].get("first_down") or "")):
-                hhmm, dur = _down_since(e.get("first_down"))
-                since = f" · giù da {hhmm} ({dur})" if hhmm else ""
-                vital = " 🔴 <b>vitale</b>" if e.get("vital") else ""
-                lines.append(f"• <b>{cli}</b> — {item}{since}{vital}")
-            for a in operator_outages:
-                hhmm, dur = _down_since(a.get("created_at"))
-                since = f" · da {hhmm} ({dur})" if hhmm else ""
-                who = (a.get("title") or "Operatore").replace("OUTAGE OPERATORE", "").strip()
-                aff = a.get("affected_clients") or []
-                names = ", ".join(c.get("name", "?") for c in aff[:6]) if aff else ""
-                lines.append(f"• 🌐 <b>{who}</b>{since}" + (f" · clienti: {names}" if names else ""))
-
-        # ⚠️ INSTABILI (flapping): UNA riga per dispositivo, con il conteggio
-        if unstable:
-            lines.append(f"\n⚠️ <b>INSTABILI stanotte ({len(unstable)})</b>")
-            for (cli, item, total, currently_down, e) in sorted(unstable, key=lambda x: -x[2]):
-                state = "🔴 ora giù" if currently_down else "✅ ora OK"
-                lines.append(f"• <b>{cli}</b> — {item}: {total} disconnessioni · {state}")
-
-        # ✅ Rientrati stabili: solo il numero (niente muro di testo)
-        if recovered_stable:
-            lines.append(f"\n✅ <b>Rientrati stabili: {n_rec}</b> ({rec_clients} client{'e' if rec_clients == 1 else 'i'})")
-
-        body = "\n".join(lines)
-
-    try:
-        from telegram_notifier import send_telegram_text
-        await send_telegram_text(db, body, chat_id=cfg.get("telegram_chat_id") or None,
-                                 token=cfg.get("telegram_bot_token") or None)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("morning digest send failed: %s", e)
-        return {"sent": 0, "error": str(e)[:120]}
-    logger.info(f"[telegram] morning digest sent: down={n_down} unstable={n_unstable} recovered={n_rec}")
-    return {"sent": 1, "still_down": len(still_down), "unstable": n_unstable,
-            "operator_outages": len(operator_outages), "recovered_stable": n_rec}
+async def morning_digest_rows(db) -> list:
+    """Alert critici/alti aperti (attivi o presi in carico) raggruppati per cliente, max 3 per cliente."""
+    pipe = [
+        {"$match": {"status": {"$in": ["active", "acknowledged"]}, "severity": {"$in": ["critical", "high"]}}},
+        {"$group": {"_id": "$client_id", "total": {"$sum": 1}, "client_name": {"$first": "$client_name"},
+                    "alerts": {"$topN": {"n": 3, "sortBy": {"severity": 1, "created_at": -1},
+                                         "output": {"severity": "$severity", "title": "$title", "source_type": "$source_type",
+                                                    "device_type": "$device_type", "device_name": "$device_name",
+                                                    "acknowledged_by": "$acknowledged_by"}}}}},
+        {"$sort": {"total": -1}}, {"$limit": 200},
+    ]
+    rows = await db.alerts.aggregate(pipe).to_list(200)
+    missing = [r["_id"] for r in rows if not r.get("client_name") and r.get("_id")]
+    names = {c["id"]: c.get("name") async for c in db.clients.find({"id": {"$in": missing}}, {"_id": 0, "id": 1, "name": 1})} if missing else {}
+    for r in rows:
+        r["client_name"] = r.get("client_name") or names.get(r["_id"]) or "Senza cliente"
+    return rows
 
 
 async def morning_digest_tick(db) -> dict:
@@ -848,11 +663,13 @@ async def morning_digest_tick(db) -> dict:
     from zoneinfo import ZoneInfo
     tz = ZoneInfo("Europe/Rome")
     now = datetime.now(tz)
+    if now.weekday() not in [int(d) for d in (cfg.get("morning_digest_days") or [0, 1, 2, 3, 4, 5])]:
+        return {"sent": 0, "reason": "day_off"}
     try:
-        hh, mm = str(cfg.get("morning_digest_time") or "07:00").split(":")
+        hh, mm = str(cfg.get("morning_digest_time") or "08:00").split(":")
         hh, mm = int(hh), int(mm)
     except Exception:
-        hh, mm = 7, 0
+        hh, mm = 8, 0
     scheduled = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
     if now < scheduled:
         return {"sent": 0, "reason": "before_time"}
@@ -1482,6 +1299,8 @@ async def run_vital_watchdog(db, cfg_global: Dict[str, Any]) -> int:
                 _ev_msg = "\nProve: " + " · ".join(e.get("title", "") for e in _top if e.get("title"))
             alert = _mk_alert(cid, cname, dev_name, ip, dev_type, sev, source_type, title,
                               f"Cliente {cname}: {reasoning}{_impact_msg}{_ev_msg}")
+            alert["root_cause"] = v["root_cause"]
+            alert["confidence"] = v.get("confidence")
             if _impacts:
                 alert["impacted_count"] = len(_impacts)
                 alert["impacted_devices"] = _impacts[:50]

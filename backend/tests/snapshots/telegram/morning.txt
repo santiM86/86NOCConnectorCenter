@@ -1,0 +1,11 @@
+☀️ <b>Buongiorno · ARGUS</b> (10/12 08:00)
+Aperti critici/alti: <b>5</b> in 2 clienti · risolti stanotte: <b>6</b>
+
+<b>Galvan S.r.l.</b> (4)
+🔴 Domain controller SRV-DC01 non risponde · ✅ Marco
+🟠 Backup VM KO: GESTIONALE · da prendere
+🟠 Alimentatore PSU 2 guasto (SRV-HV01) · da prendere
+   … e altri 1
+
+<b>Studio Rossi</b> (1)
+🟠 Server Datto offline da 2 h (SRV-FILE) · da prendere

@@ -50,6 +50,7 @@ const TvKeysPage = lazyRetry(() => import("@/pages/TvKeysPage"));
 const AiStatusPage = lazyRetry(() => import("@/pages/AiStatusPage"));
 const SystemStatusPage = lazyRetry(() => import("@/pages/SystemStatusPage"));
 const BackupSettingsPage = lazyRetry(() => import("@/pages/BackupSettingsPage"));
+const TelegramSettingsPage = lazyRetry(() => import("@/pages/TelegramSettingsPage"));
 const FingerbankSettingsPage = lazyRetry(() => import("@/pages/FingerbankSettingsPage"));
 const OutageSourcesSettingsPage = lazyRetry(() => import("@/pages/OutageSourcesSettingsPage"));
 const EncryptionPage = lazyRetry(() => import("@/pages/EncryptionPage"));
@@ -304,6 +305,7 @@ function App() {
               <Route path="settings/ai-status" element={<AiStatusPage />} />
               <Route path="settings/system-status" element={<SystemStatusPage />} />
               <Route path="settings/backup" element={<BackupSettingsPage />} />
+              <Route path="settings/telegram" element={<TelegramSettingsPage />} />
               <Route path="settings/fingerbank" element={<FingerbankSettingsPage />} />
               <Route path="settings/outage-sources" element={<OutageSourcesSettingsPage />} />
               <Route path="settings/encryption" element={<EncryptionPage />} />

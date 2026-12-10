@@ -23,17 +23,6 @@ def _esc(s: Any) -> str:
     return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-async def record_message(db, res: dict, alert_ids: List[str], kind: str = "alert") -> None:
-    """Salva message_id per la cancellazione futura. kind: alert | recovery."""
-    if not res or not res.get("success") or not res.get("message_id"):
-        return
-    await db.telegram_messages.insert_one({
-        "id": str(uuid.uuid4()), "chat_id": str(res.get("chat_id")), "message_id": int(res["message_id"]),
-        "alert_ids": [a for a in alert_ids if a], "kind": kind,
-        "sent_at": _now().isoformat(), "deleted": False,
-    })
-
-
 async def enqueue(db, alert_doc: Dict[str, Any], client_name: Optional[str]) -> None:
     await db.telegram_outbox.insert_one({
         "id": str(uuid.uuid4()),
@@ -45,28 +34,11 @@ async def enqueue(db, alert_doc: Dict[str, Any], client_name: Optional[str]) -> 
     })
 
 
-def _fmt_batch(client_name: str, items: List[dict]) -> str:
-    items = sorted(items, key=lambda i: _SEV_RANK.get(i.get("severity"), 9))
-    worst = items[0].get("severity", "high")
-    head = f"{_SEV_ICON.get(worst, '⚠️')} <b>{_esc(client_name)}</b> — {len(items)} alert"
-    lines = [head, ""]
-    for it in items[:25]:
-        dev = f" <i>({_esc(it.get('device_name'))})</i>" if it.get("device_name") else ""
-        lines.append(f"{_SEV_ICON.get(it.get('severity'), '•')} <b>{_esc(it.get('title'))}</b>{dev}")
-        msg = (it.get("message") or "").strip()
-        if msg and msg != it.get("title"):
-            lines.append(f"   {_esc(msg[:180])}")
-    if len(items) > 25:
-        lines.append(f"… e altri {len(items) - 25}")
-    return "\n".join(lines)
-
-
 async def flush_outbox(db) -> int:
     """Per ogni cliente con alert in coda: se il più vecchio ha superato la finestra,
     invia UN messaggio con tutti i pending e li marca inviati."""
     try:
         from alert_engine import get_config, _resolve_client_config
-        from telegram_notifier import send_telegram_text, send_alert_telegram
         cfg = await get_config(db)
         window = timedelta(minutes=int(cfg.get("telegram_batch_minutes") or 5))
         pending = await db.telegram_outbox.find({"sent": False}, {"_id": 0}).to_list(2000)
@@ -94,18 +66,16 @@ async def flush_outbox(db) -> int:
             ccfg = await _resolve_client_config(db, cfg, items[0]["client_id"]) if items[0].get("client_id") else cfg
             if not ccfg.get("telegram_enabled"):
                 continue
-            chat_id = ccfg.get("telegram_chat_id") or None
-            token = ccfg.get("telegram_bot_token") or None
-            if len(items) == 1:
-                it = items[0]
-                res = await send_alert_telegram(db, title=it["title"], message=it.get("message", ""),
-                                                severity=it.get("severity", "high"), chat_id=chat_id, token=token,
-                                                client_name=client_name, device_name=it.get("device_name"))
-            else:
-                res = await send_telegram_text(db, _fmt_batch(client_name, items), chat_id=chat_id, token=token)
+            import telegram_threads as tt
+            full = {d["id"]: d async for d in db.alerts.find(
+                {"id": {"$in": [i.get("alert_id") for i in items if i.get("alert_id")]}}, {"_id": 0})}
+            docs = [full.get(i.get("alert_id")) or {"id": i.get("alert_id"), "title": i.get("title"),
+                    "message": i.get("message"), "severity": i.get("severity"), "device_name": i.get("device_name"),
+                    "client_id": i.get("client_id"), "created_at": i.get("queued_at")} for i in items]
+            res = await tt.send_group(db, ccfg, docs, items[0].get("client_id") or "", client_name)
             ids = [i["id"] for i in items]
-            if res.get("success"):
-                await record_message(db, res, [i.get("alert_id") for i in items], kind="alert")
+            res = res if isinstance(res, dict) else {"success": bool(res)}
+            if res.get("success") or res.get("error") in ("muted", "flood_suppressed"):
                 await db.telegram_outbox.update_many({"id": {"$in": ids}}, {"$set": {"sent": True, "sent_at": now.isoformat()}})
                 sent += 1
             else:

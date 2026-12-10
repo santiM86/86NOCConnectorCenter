@@ -1,0 +1,11 @@
+🔴 CRITICO · <b>Galvan S.r.l.</b> · 7 dispositivi giù – tutta la sede irraggiungibile: probabile WAN/firewall
+<b>Da quando:</b> 09:14 (da 3 min)
+• Firewall · FW-SEDE · 192.168.10.1
+• Domain controller · SRV-DC01 · 192.168.10.5
+• Switch · SW-CORE · 192.168.10.2
+• NAS · NAS-BACKUP · 192.168.10.30
+• Access point · AP-UFFICI · 192.168.10.60
+• Stampante · STAMPANTE-1P · 192.168.10.80
+• PC · PC-MARIO · 192.168.10.44
+<b>Cosa fare:</b> 1) Verifica lo stato linea sul portale dell'operatore 2) Controlla il firewall da remoto (Nebula) 3) Chiama il referente e apri ticket all'operatore
+🔗 <a href="https://argus.example.it/client/demo">Apri in ARGUS</a> · 7 alert

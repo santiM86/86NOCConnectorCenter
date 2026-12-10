@@ -1,0 +1,8 @@
+🔴 CRITICO · <b>Galvan S.r.l.</b>
+<b>Cosa:</b> Linea internet giù
+<b>Dispositivo:</b> FW-SEDE · 192.168.10.1 · Firewall
+<b>Da quando:</b> 09:13 (da 4 min)
+<b>Impatto:</b> sede senza internet/VPN: servizi cloud e telefonia a rischio
+<b>Causa probabile:</b> linea internet dell'operatore giù (confidenza 90%)
+<b>Cosa fare:</b> 1) Verifica lo stato linea sul portale dell'operatore 2) Controlla il firewall da remoto (Nebula) 3) Chiama il referente e apri ticket all'operatore
+🔗 <a href="https://argus.example.it/alerts/a1b2c3d4-0002">Apri in ARGUS</a> · ID a1b2c3d4
