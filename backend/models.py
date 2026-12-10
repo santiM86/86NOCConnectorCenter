@@ -1,6 +1,6 @@
 """Pydantic models for the NOC Alert Command Center."""
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 
 class UserCreate(BaseModel):
@@ -194,6 +194,7 @@ class AlertResponse(BaseModel):
     resolved_at: Optional[str] = None
     resolution_reason: Optional[str] = None
     resolution_note: Optional[str] = None
+    notes: Optional[List[Dict[str, Any]]] = None
     created_at: str
 
 class AlertUpdate(BaseModel):

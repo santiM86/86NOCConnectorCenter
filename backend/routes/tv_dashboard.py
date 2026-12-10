@@ -83,6 +83,50 @@ async def revoke_tv_key(key_id: str, current_user: dict = Depends(get_current_us
     return {"ok": True}
 
 
+# --- Soglie TV (Impostazioni › Schermi TV, solo admin) ------------------------
+TV_SETTINGS_DEFAULT = {"connector_offline_min": 5, "feed_min_severity": "high", "feed_per_client": 30,
+                       "refresh_sec": 5, "popup_sec": 30, "stale_banner_sec": 30}
+_TV_LIMITS = {"connector_offline_min": (2, 60), "feed_per_client": (5, 100), "refresh_sec": (3, 60),
+              "popup_sec": (5, 300), "stale_banner_sec": (10, 600)}
+
+
+async def get_tv_settings() -> dict:
+    doc = await db.tv_settings.find_one({"_id": "global"}, {"_id": 0}) or {}
+    return {k: doc.get(k, v) for k, v in TV_SETTINGS_DEFAULT.items()}
+
+
+@admin_router.get("/settings")
+async def read_tv_settings(current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    return await get_tv_settings()
+
+
+@admin_router.put("/settings")
+async def write_tv_settings(body: dict, current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    patch = {}
+    for k, (lo, hi) in _TV_LIMITS.items():
+        if k in body:
+            raw = body[k]
+            v = int(raw) if isinstance(raw, (int, str)) and not isinstance(raw, bool) and str(raw).strip().lstrip("-").isdigit() else lo - 1
+            if not lo <= v <= hi:
+                raise HTTPException(status_code=400, detail=f"Valore fuori limite per {k}: da {lo} a {hi}")
+            patch[k] = v
+    if "feed_min_severity" in body:
+        if body["feed_min_severity"] not in ("critical", "high"):
+            raise HTTPException(status_code=400, detail="Gravità minima: critical o high")
+        patch["feed_min_severity"] = body["feed_min_severity"]
+    if patch:
+        patch.update(updated_at=datetime.now(timezone.utc).isoformat(), updated_by=current_user.get("email"))
+        await db.tv_settings.update_one({"_id": "global"}, {"$set": patch}, upsert=True)
+        _tv_cache["data"] = None
+        from deps import audit_logger
+        from audit import AuditAction
+        await audit_logger.log(AuditAction.SYSTEM_SETTINGS_CHANGE, user_id=current_user.get("id"), user_email=current_user.get("email") or "",
+                               resource_type="tv_settings", details={k: v for k, v in patch.items() if k not in ("updated_at", "updated_by")})
+    return await get_tv_settings()
+
+
 # --- Hardware Health Matrix aggregation helpers ------------------------------
 
 _RANK = {"critical": 3, "warning": 2, "ok": 1, "unknown": 0}
@@ -123,9 +167,9 @@ def _looks_generic_name(name: str) -> bool:
     return _looks_categorical(n)
 
 
-def _tv_alert_included(sev: str, source_type: str, title: str) -> bool:
+def _tv_alert_included(sev: str, source_type: str, title: str, min_sev: str = "high") -> bool:
     """True se l'allarme va nel feed 'altri allarmi critici' della TV."""
-    if sev not in ("critical", "high"):
+    if sev not in (("critical",) if min_sev == "critical" else ("critical", "high")):
         return False
     st = (source_type or "").lower()
     if st in _TV_ALERT_EXCLUDE:
@@ -267,7 +311,6 @@ _tv_lock = asyncio.Lock()
 _TV_WARN = {"clients": 300, "connector_status": 500, "managed_agents": 3000, "device_poll_status": 30000,
             "managed_devices": 30000, "printer_status": 3000, "wan_client_diagnosis": 500,
             "wan_probe_results": 5000, "backup_status": 5000}
-_TV_FEED_PER_CLIENT = 30  # alert per cliente e severita' nel feed (i conteggi restano esatti)
 
 
 def _warn_big(name: str, rows: list) -> list:
@@ -303,7 +346,8 @@ async def tv_dashboard_data(_access: dict = Depends(require_tv_access)):
 async def _compute_tv_dashboard():
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
-    five_min_ago = (now - timedelta(minutes=5)).isoformat()
+    tv_cfg = await get_tv_settings()
+    five_min_ago = (now - timedelta(minutes=int(tv_cfg["connector_offline_min"]))).isoformat()
 
     # 1. All clients
     clients_raw = _warn_big("clients", await db.clients.find({}, {"_id": 0, "api_key": 0}).to_list(None))
@@ -393,7 +437,7 @@ async def _compute_tv_dashboard():
                       "device_id": 1, "client_id": 1, "created_at": 1}},
         {"$sort": {"created_at": -1}},
         {"$group": {"_id": {"c": "$client_id", "s": "$severity"}, "rows": {"$push": "$$ROOT"}}},
-        {"$project": {"rows": {"$slice": ["$rows", _TV_FEED_PER_CLIENT]}}},
+        {"$project": {"rows": {"$slice": ["$rows", int(tv_cfg["feed_per_client"])]}}},
     ], allowDiskUse=True).to_list(None)
     active_alerts_raw = [a for g in _feed_groups for a in g["rows"]]
     active_alerts_raw.sort(key=lambda a: str(a.get("created_at") or ""), reverse=True)
@@ -448,7 +492,7 @@ async def _compute_tv_dashboard():
     tv_alert_feed = []
     _seen_feed: set = set()
     for a in enriched_alerts:
-        if not _tv_alert_included(a["severity"], a["source_type"], a["title"]):
+        if not _tv_alert_included(a["severity"], a["source_type"], a["title"], tv_cfg["feed_min_severity"]):
             continue
         # Dedup visivo: stesso cliente + titolo + device → una sola riga
         _t = a["title"].strip().lower()
@@ -843,6 +887,7 @@ async def _compute_tv_dashboard():
     _vt = sum(c["vital_total"] for c in client_summaries)
     return {
         "timestamp": now_iso,
+        "tv_settings": {k: tv_cfg[k] for k in ("refresh_sec", "popup_sec", "stale_banner_sec")},
         "global_stats": {
             "vital_total": _vt,
             "vital_online": sum(c["vital_online"] for c in client_summaries),

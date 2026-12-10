@@ -78,7 +78,7 @@ def render(m: Dict[str, Any], base: str) -> tuple:
         ref, path = f"a:{aid}", f"/alerts/{aid}"
     status = m.get("status_lines") or []
     if status:
-        text = f"{text}\n" + "\n".join(status[-4:])
+        text = f"{text}\n" + "\n".join(status[-6:])
     return tc.cap(text), tc.keyboard(ref, base, path, resolved=resolved)
 
 
@@ -194,10 +194,7 @@ async def on_recovery(db, cfg: Dict[str, Any], a: Dict[str, Any], detail: str = 
         name = a.get("device_name") or a.get("device_ip") or ""
         line = tc.status_resolved(a) + (f" · {tc.esc(name)}" if m.get("group") and name else "")
         await _set_state(db, m, [a.get("id")], "resolved", line)
-    if isinstance(res, dict) and res.get("success") and res.get("message_id"):
-        await db.telegram_messages.insert_one({
-            "id": str(uuid.uuid4()), "chat_id": str(res.get("chat_id") or chat_id), "message_id": int(res["message_id"]),
-            "alert_ids": [a.get("id")], "kind": "recovery", "sent_at": _now().isoformat(), "deleted": False})
+    await record_reply(db, res, chat_id, [a.get("id")], kind="recovery")
     return res
 
 
@@ -226,7 +223,42 @@ async def on_escalation(db, a: Dict[str, Any], wait_min: int, level: int = 2) ->
     if not m:
         return False
     res = await tn.send_telegram_text(db, tc.fmt_escalation(a, wait_min, level), chat_id=m["chat_id"], reply_to=m["message_id"])
+    await record_reply(db, res, m["chat_id"], [a.get("id")])
     return bool(res.get("success"))
+
+
+async def record_reply(db, res: Any, chat_id: str, alert_ids: List[str], kind: str = "reply", **extra) -> None:
+    if isinstance(res, dict) and res.get("success") and res.get("message_id"):
+        await db.telegram_messages.insert_one({
+            "id": str(uuid.uuid4()), "chat_id": str(res.get("chat_id") or chat_id), "message_id": int(res["message_id"]),
+            "alert_ids": alert_ids, "kind": kind, "sent_at": _now().isoformat(), "deleted": False, **extra})
+
+
+async def find_by_message(db, chat_id: Any, message_id: Any) -> Optional[Dict[str, Any]]:
+    return await db.telegram_messages.find_one({"chat_id": str(chat_id), "message_id": int(message_id), "deleted": False}, {"_id": 0})
+
+
+async def ask_note(db, chat_id: str, card: Dict[str, Any], label: str, tg_id: str) -> None:
+    """📝 Nota: il bot chiede la nota in risposta alla scheda (force_reply); la risposta del tecnico diventa la nota."""
+    res = await tn.send_telegram_text(db, tc.note_prompt(label), chat_id=chat_id, reply_to=card["message_id"],
+                                      reply_markup={"force_reply": True, "selective": True,
+                                                    "input_field_placeholder": "Cosa hai fatto / cosa hai visto"})
+    await record_reply(db, res, chat_id, card.get("alert_ids") or [], kind="note_prompt", card_id=card.get("id"), tg_id=tg_id)
+
+
+async def add_note(db, card: Dict[str, Any], alert_ids: List[str], user: Dict[str, Any], text: str) -> int:
+    """Salva la nota negli alert (notes[]) e la mostra sulla scheda."""
+    text = str(text or "").strip()[:2000]
+    if not text or not alert_ids:
+        return 0
+    name = user.get("name") or user.get("email") or "tecnico"
+    note = {"id": str(uuid.uuid4()), "text": text, "by": name, "by_id": user.get("id"), "at": _now().isoformat(), "via": "telegram"}
+    r = await db.alerts.update_many({"id": {"$in": alert_ids}}, {"$push": {"notes": {"$each": [note], "$slice": -50}}})
+    if card and card.get("kind") == "alert":
+        card["status_lines"] = (card.get("status_lines") or []) + [tc.status_note(name, text)]
+        await db.telegram_messages.update_one({"id": card["id"]}, {"$set": {"status_lines": card["status_lines"]}})
+        await refresh(db, card)
+    return r.modified_count
 
 
 async def mute_device(db, a: Dict[str, Any], user_name: str, minutes: int = 60) -> str:

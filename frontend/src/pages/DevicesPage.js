@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { DeviceDetailPanel } from "@/components/DeviceDetailPanel";
 import { useSortableTable, SortableTh } from "@/utils/tableSort";
+import { fetchDevicesPage } from "@/utils/devicesApi";
 
 export default function DevicesPage() {
   const [devices, setDevices] = useState([]);
@@ -26,17 +27,19 @@ export default function DevicesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState({ name: "", ip_address: "", client_id: "", type: "switch", description: "" });
   const [selectedDevice, setSelectedDevice] = useState(null);
+  const [page, setPage] = useState(1);
+  const [q, setQ] = useState("");
+  const [meta, setMeta] = useState({ total: 0, pages: 1 });
 
-  useEffect(() => { fetchAll(); }, []);
+  useEffect(() => { axios.get(`${API}/clients`).then((r) => setClients(r.data)).catch(() => {}); }, []);
+  useEffect(() => { const t = setTimeout(() => fetchAll(), 300); return () => clearTimeout(t); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, q]);
 
   const fetchAll = async () => {
     try {
-      const [devRes, cliRes] = await Promise.all([
-        axios.get(`${API}/devices`),
-        axios.get(`${API}/clients`)
-      ]);
-      setDevices(devRes.data);
-      setClients(cliRes.data);
+      const r = await fetchDevicesPage({ page, size: 100, q: q || undefined });
+      setDevices(r.items);
+      setMeta({ total: r.total, pages: r.pages });
     } catch { toast.error("Errore nel caricamento"); }
     finally { setLoading(false); }
   };
@@ -104,6 +107,16 @@ export default function DevicesPage() {
         <Button onClick={() => setDialogOpen(true)} className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5 text-xs h-8" data-testid="add-device-btn">
           <Plus size={14} /> Nuovo
         </Button>
+      </div>
+
+      <div className="flex items-center gap-2 mb-3 text-xs">
+        <Input value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Cerca nome, IP, cliente" className="h-8 text-xs w-64" data-testid="devices-search" />
+        <span className="text-[var(--text-muted)]" data-testid="devices-total">{meta.total} dispositivi</span>
+        <div className="ml-auto flex items-center gap-2">
+          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={page <= 1} onClick={() => setPage(page - 1)} data-testid="devices-prev">‹</Button>
+          <span data-testid="devices-page-label">Pagina {page} di {meta.pages}</span>
+          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={page >= meta.pages} onClick={() => setPage(page + 1)} data-testid="devices-next">›</Button>
+        </div>
       </div>
 
       <div className="relative min-h-[600px]">

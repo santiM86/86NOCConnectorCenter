@@ -172,9 +172,9 @@ async def routing_and_quiet(db) -> int:
     assert SENT[-1]["chat_id"] == "300", "critico sul canale dei critici"
     print("6. ore silenziose solo per MEDIO/INFO; critico subito sul suo canale OK")
     await db.alerts.insert_many([
-        {"id": "m1", "client_id": "c9", "client_name": "Q", "status": "active", "severity": "critical", "title": "x",
+        {"id": "m1", "client_id": "c9", "client_name": "Q", "status": "active", "severity": "critical", "title": "x", "source_type": "corr_server_down",
          "created_at": "2026-12-10T05:00:00+00:00", "acknowledged_by": None},
-        {"id": "m2", "client_id": "c9", "client_name": "Q", "status": "acknowledged", "severity": "high", "title": "y",
+        {"id": "m2", "client_id": "c9", "client_name": "Q", "status": "acknowledged", "severity": "high", "title": "y", "source_type": "backup",
          "created_at": "2026-12-10T04:00:00+00:00", "acknowledged_by": "Marco"},
         {"id": "m3", "client_id": "c9", "client_name": "Q", "status": "active", "severity": "medium", "title": "z"}])
     rows = await ae.morning_digest_rows(db)
@@ -186,6 +186,82 @@ async def routing_and_quiet(db) -> int:
     return 2
 
 
+async def morning_noise(db) -> int:
+    import alert_engine as ae
+    mk = lambda i, st: {"id": f"n{i}", "client_id": "c8", "client_name": "Rumore", "status": "active",  # noqa: E731
+                        "severity": "critical", "title": st, "source_type": st, "created_at": f"2026-12-10T0{i}:00:00+00:00"}
+    noise = ["kev_exposure", "osint_cert_expiry", "datto_sync_stale", "patch_missing", "license_expiry", "cve_match"]
+    real = ["corr_server_down", "backup", "redfish_direct", "osint_c2", "external_monitor", "datto_server_offline"]
+    await db.alerts.insert_many([mk(i, st) for i, st in enumerate(noise + real)])
+    rows = await ae.morning_digest_rows(db)
+    r = next(x for x in rows if x["client_name"] == "Rumore")
+    assert r["total"] == len(real), r
+    assert all(tc.morning_relevant(st) for st in real) and not any(tc.morning_relevant(st) for st in noise)
+    txt = ts.text("morning", BASE, NOW)
+    assert txt.rstrip().endswith("Vulnerabilità aperte: 37, dettagli in ARGUS")
+    print("8. riepilogo 08:00 senza rumore (KEV/CVE, certificati, patch, licenze, sync Datto); vulnerabilità solo come conteggio OK")
+    return 1
+
+
+async def autodelete_and_notes(db) -> int:
+    import alert_engine as ae
+    import telegram_batcher as tb_
+    from routes import telegram_bot as tb
+    deleted = []
+
+    async def fake_del(db_, chat_id, message_id, token=None):
+        deleted.append(message_id)
+        return True
+    tn.delete_telegram_message = fake_del
+    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    await db.alerts.insert_one({"id": "ad1", "status": "resolved", "resolved_at": old})
+    await db.telegram_messages.insert_many([
+        {"id": "m-card", "chat_id": "100", "message_id": 1, "kind": "alert", "alert_ids": ["ad1"], "sent_at": old, "deleted": False},
+        {"id": "m-rec", "chat_id": "100", "message_id": 2, "kind": "recovery", "alert_ids": ["ad1"], "sent_at": old, "deleted": False},
+        {"id": "m-esc", "chat_id": "100", "message_id": 3, "kind": "reply", "alert_ids": ["ad1"], "sent_at": old, "deleted": False}])
+    mode = {"v": "replies"}
+
+    async def cfg(_db):
+        return {**ae.DEFAULT_CONFIG, "telegram_autodelete_resolved_minutes": 10, "telegram_autodelete_mode": mode["v"]}
+    ae.get_config = cfg
+    assert ae.DEFAULT_CONFIG["telegram_autodelete_mode"] == "replies"
+    await tb_.autodelete_resolved(db)
+    assert sorted(deleted) == [2, 3], deleted
+    mode["v"] = "all"
+    await tb_.autodelete_resolved(db)
+    assert sorted(deleted) == [1, 2, 3], deleted
+    print("9. cancellazione automatica: di default solo le risposte, la scheda resta; 'anche la scheda' se scelto OK")
+
+    a = {"id": "nt1", "client_id": "c1", "client_name": "Galvan", "severity": "critical", "source_type": "corr_server_down",
+         "title": "giù", "device_name": "SRV-NOTE", "device_ip": "10.0.0.77", "status": "active",
+         "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.alerts.insert_one(dict(a))
+    await tt.send_alert(db, {"telegram_chat_id": "777"}, a, "Galvan")
+    card = await tt.find_thread(db, "nt1")
+    assert any(b["callback_data"] == "note:a:nt1" for b in SENT[-1]["markup"]["inline_keyboard"][0])
+    await tb._callback({"id": "cb9", "from": {"id": 555}, "data": "note:a:nt1",
+                        "message": {"chat": {"id": 777}, "message_id": card["message_id"]}})
+    prompt = SENT[-1]
+    assert prompt["reply_to"] == card["message_id"] and prompt["markup"]["force_reply"] is True
+    pid = 1000 + len(SENT)
+    await tb._reply_note({"text": "Riavviato il servizio DNS, ok", "message_id": 9001, "reply_to_message": {"message_id": pid}},
+                         {"id": 777}, {"id": 555})
+    doc = await db.alerts.find_one({"id": "nt1"})
+    assert doc["notes"][0]["text"] == "Riavviato il servizio DNS, ok" and doc["notes"][0]["by"] == "Marco"
+    assert "📝 <b>Marco</b>: Riavviato il servizio DNS, ok" in EDITS[-1]["text"]
+    await tb._reply_note({"text": "nota diretta", "message_id": 9002, "reply_to_message": {"message_id": card["message_id"]}},
+                         {"id": 777}, {"id": 555})
+    n_sent = len(SENT)
+    await tb._reply_note({"text": "intruso", "message_id": 9003, "reply_to_message": {"message_id": card["message_id"]}},
+                         {"id": 777}, {"id": 4242})
+    doc = await db.alerts.find_one({"id": "nt1"})
+    assert [n["text"] for n in doc["notes"]] == ["Riavviato il servizio DNS, ok", "nota diretta"]
+    assert len(SENT) == n_sent + 1 and "Non sei associato" in SENT[-1]["text"]
+    assert await db.audit_logs.count_documents({"details.action": "note"}) == 2
+    print("10. 📝 Nota: richiesta in risposta, risposta del tecnico → nota sull'alert + scheda + audit; non associati rifiutati OK")
+    return 2
+
+
 async def main():
     client = AsyncIOMotorClient(os.environ["MONGO_URL"])
     await client.drop_database(TDB)
@@ -193,8 +269,10 @@ async def main():
     ok = snapshots()
     ok += await lifecycle(db)
     ok += await routing_and_quiet(db)
+    ok += await morning_noise(db)
+    ok += await autodelete_and_notes(db)
     await client.drop_database(TDB)
-    print(f"PASS {ok}/7")
+    print(f"PASS {ok}/10")
 
 
 asyncio.run(main())

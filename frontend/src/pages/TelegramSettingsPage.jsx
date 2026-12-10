@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, PaperPlaneTilt, Users, Moon, SunHorizon, Eye, LinkSimple } from "@phosphor-icons/react";
+import { ArrowLeft, PaperPlaneTilt, Users, Moon, SunHorizon, Eye, LinkSimple, Trash } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -74,6 +74,20 @@ const Quiet = ({ s, onSaved }) => {
         {SEVS.map(([k, l]) => <label key={k} className="flex items-center gap-1 pb-2"><input type="checkbox" checked={f.quiet_severities.includes(k)} onChange={() => tog(k)} data-testid={`tg-quiet-sev-${k}`} />{l}</label>)}
       </div>
       <Button size="sm" className="h-8" onClick={() => save(f, onSaved)} data-testid="tg-quiet-save">Salva</Button>
+    </Panel>
+  );
+};
+
+const MODES = [["replies", "Solo le risposte (risolto, escalation, note): la scheda resta con lo stato"], ["all", "Anche la scheda principale"], ["off", "Non cancellare nulla"]];
+const AutoDelete = ({ s, onSaved }) => {
+  const [f, setF] = useState({ autodelete_mode: s.autodelete_mode, autodelete_minutes: s.autodelete_minutes });
+  return (
+    <Panel title="Cancellazione automatica dopo il rientro" icon={Trash} tid="tg-autodelete">
+      <div className="space-y-1">{MODES.map(([k, l]) => (
+        <label key={k} className="flex items-center gap-2"><input type="radio" name="tg-ad" checked={f.autodelete_mode === k} onChange={() => setF({ ...f, autodelete_mode: k })} data-testid={`tg-autodelete-${k}`} />{l}</label>))}
+      </div>
+      <Field label="Dopo quanti minuti dal rientro (Telegram consente fino a 48 h)"><Input type="number" min="0" max="2880" value={f.autodelete_minutes} onChange={(e) => setF({ ...f, autodelete_minutes: e.target.value })} className="h-8 text-xs w-24" data-testid="tg-autodelete-minutes" /></Field>
+      <Button size="sm" className="h-8" onClick={() => save({ ...f, autodelete_minutes: Number(f.autodelete_minutes) }, onSaved)} data-testid="tg-autodelete-save">Salva</Button>
     </Panel>
   );
 };
@@ -155,6 +169,7 @@ export default function TelegramSettingsPage() {
       <Channels s={s} onSaved={setS} />
       <Quiet s={s} onSaved={setS} />
       <Morning s={s} onSaved={setS} />
+      <AutoDelete s={s} onSaved={setS} />
       <UserMap key={`u-${k}`} s={s} onSaved={setS} />
       <Previews />
     </div>

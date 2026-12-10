@@ -358,6 +358,15 @@ def status_resolved(a: Dict[str, Any]) -> str:
     return f"🟢 Risolto alle {hhmm(end)}" + (f" (giù per {dur})" if dur else "")
 
 
+def status_note(user_name: str, text: str) -> str:
+    t = str(text or "").strip().replace("\n", " ")
+    return f"📝 <b>{esc(user_name)}</b>: {esc(t[:120] + ('…' if len(t) > 120 else ''))}"
+
+
+def note_prompt(a_label: str) -> str:
+    return f"📝 Scrivi la nota per <b>{esc(a_label)}</b> rispondendo a questo messaggio."
+
+
 def status_muted(user_name: str, until: Any) -> str:
     return f"🔕 Silenziato fino alle {hhmm(until)} da <b>{esc(user_name)}</b>"
 
@@ -366,19 +375,33 @@ def keyboard(ref: str, base_url: str = "", path: str = "", resolved: bool = Fals
     rows = []
     if not resolved:
         rows.append([{"text": "👤 Prendo io", "callback_data": f"ack:{ref}"[:64]},
-                     {"text": "🔕 Silenzia 1h", "callback_data": f"mute:{ref}"[:64]}])
+                     {"text": "🔕 Silenzia 1h", "callback_data": f"mute:{ref}"[:64]},
+                     {"text": "📝 Nota", "callback_data": f"note:{ref}"[:64]}])
     if base_url.startswith("https://") and path:
         rows.append([{"text": "🔗 Apri", "url": base_url.rstrip("/") + path}])
     return {"inline_keyboard": rows}
 
 
-def fmt_morning(rows: List[Dict[str, Any]], resolved_night: int, time_lbl: str, max_clients: int = 15) -> str:
+# Riepilogo mattutino: solo ciò che è GIÙ o guasto reale; niente rumore (vulnerabilità, patch, certificati, licenze, sync Datto).
+MORNING_INCLUDE_RX = (r"^(corr_|vital|zyxel|external_monitor|wan_|isp_|site_|backup|vmbackup|redfish|ilo|vendor_|"
+                      r"predictive|hyperv_vm|connector|agent_|osint_c2|seclog|security|rogue|port_link|switch_)|offline|down")
+MORNING_NOISE_RX = r"kev|cve|vuln|patch|cert|licen|sync|osint_new_port|new_devices"
+VULN_RX = r"kev|cve|vuln"
+
+
+def morning_relevant(source_type: Any) -> bool:
+    s = str(source_type or "").lower()
+    return bool(re.search(MORNING_INCLUDE_RX, s)) and not re.search(MORNING_NOISE_RX, s)
+
+
+def fmt_morning(rows: List[Dict[str, Any]], resolved_night: int, time_lbl: str, max_clients: int = 15,
+                vulns: int = 0) -> str:
     """rows: [{client_name, alerts:[{severity, title, device_name, acknowledged_by}], total}] già filtrati."""
     head = f"☀️ <b>Buongiorno · ARGUS</b> ({esc(time_lbl)})"
     tot = sum(r.get("total", len(r.get("alerts") or [])) for r in rows)
-    lines = [head, f"Aperti critici/alti: <b>{tot}</b> in {len(rows)} clienti · risolti stanotte: <b>{resolved_night}</b>"]
+    lines = [head, f"Giù o guasti (critici/alti): <b>{tot}</b> in {len(rows)} clienti · risolti stanotte: <b>{resolved_night}</b>"]
     if not rows:
-        lines.append("Nessun alert critico o alto aperto. ✅")
+        lines.append("Nessun dispositivo giù o guasto critico aperto. ✅")
     rows = sorted(rows, key=lambda r: (min((SEV_RANK.get(x.get("severity"), 9) for x in r["alerts"]), default=9), -r.get("total", 0)))
     for r in rows[:max_clients]:
         lines.append(f"\n<b>{esc(r['client_name'])}</b> ({r.get('total', len(r['alerts']))})")
@@ -393,4 +416,6 @@ def fmt_morning(rows: List[Dict[str, Any]], resolved_night: int, time_lbl: str, 
             lines.append(f"   … e altri {extra}")
     if len(rows) > max_clients:
         lines.append(f"\n… e altri {len(rows) - max_clients} clienti")
+    if vulns:
+        lines.append(f"\nVulnerabilità aperte: {vulns}, dettagli in ARGUS")
     return cap("\n".join(lines))

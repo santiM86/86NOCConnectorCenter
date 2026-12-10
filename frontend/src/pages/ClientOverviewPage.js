@@ -42,6 +42,7 @@ import NebulaFirewalls from "@/components/NebulaFirewalls";
 import SafeBoundary from "@/components/SafeBoundary";
 import { useSortableTable, SortableTh } from "@/utils/tableSort";
 import { macroOf, macroLabel, MACRO_DEFS, pickDeviceName } from "@/utils/deviceCategory";
+import { fetchAllDevices } from "@/utils/devicesApi";
 
 const STATUS_COLOR = { online: "#34C759", offline: "#FF3B30", stale: "#FF9500", active: "#FFCC00", degraded: "#FF9500", off: "#8E8E93", unknown: "#555" };
 const statusText = (s) => (s === "off" ? "spento" : s === "pending_ip" ? "in attesa IP" : s === "stale" ? "senza dati" : s === "pending" ? "in attesa" : s);
@@ -108,7 +109,7 @@ export default function ClientOverviewPage() {
     try {
       const [clientRes, devRes, wanRes, alertRes, countRes] = await Promise.allSettled([
         axios.get(`${API}/clients/${clientId}`, { timeout: 30000 }),
-        axios.get(`${API}/devices?client_id=${clientId}`, { timeout: 30000 }),
+        fetchAllDevices({ client_id: clientId }, { timeout: 30000 }).then((data) => ({ data })),
         axios.get(`${API}/external-monitor/status`, { timeout: 30000 }),
         axios.get(`${API}/alerts?client_id=${clientId}&status=active&sort_by=severity&limit=100`, { timeout: 30000 }),
         axios.get(`${API}/alerts/count?client_id=${clientId}&status=active`, { timeout: 30000 }),

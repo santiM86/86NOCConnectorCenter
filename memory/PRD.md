@@ -10166,3 +10166,13 @@ Health null è normale HPE (usa i sottosistemi).
 - Frontend: Impostazioni › Telegram (/settings/telegram, TelegramSettingsPage.jsx).
 - Test: tests/test_telegram_block_t.py PASS 7/7 (prima: modulo mancante), snapshot in tests/snapshots/telegram/*.txt; tests/test_telegram_settings_api_blockt.py 21/21 (testing agent, iteration_182); test_ilo_telegram_instant aggiornato (FakeDB generico, nuova regola ore silenziose) e passa.
 - DOPO: resto del BLOCCO 2 (2c /api/devices paginato, soglie/chiavi TV in Impostazioni), poi BLOCCO 3, 4, P3.1-2..6.
+
+## 2026-12-10 Main = ad1b726 (PR #570: BLOCCO 2 parte 1 + BLOCCO T). Salvataggio successivo: PRONTO PER SALVARE
+1. Riepilogo 08:00 senza rumore: telegram_cards.MORNING_INCLUDE_RX / MORNING_NOISE_RX (kev|cve|vuln|patch|cert|licen|sync|osint_new_port|new_devices); morning_digest_rows filtra in Mongo; ultima riga "Vulnerabilità aperte: N, dettagli in ARGUS" (VULN_RX). datto_server_offline resta incluso.
+2. Cancellazione automatica: telegram_autodelete_mode "replies" (predefinito: cancella solo risolto/escalation/note, la scheda resta) | "all" | "off"; record schede tenuti 30 gg, risposte 3 gg (_prune_records). Impostazioni › Telegram pannello tg-autodelete.
+3. 📝 Nota: terzo pulsante; force_reply in risposta alla scheda (kind note_prompt); anche risposta diretta alla scheda. alerts.notes[] (max 50) + riga sulla scheda + audit (details.action=note); non associati rifiutati. AlertResponse.notes; pannello "Note dei tecnici" in AlertDetailPage.
+4. BLOCCO 2c: GET /api/devices paginato (page, size default 100 max 500, q, status, device_type, vital), corpo = lista, header X-Total-Count/X-Total-Pages/X-Page/X-Page-Size (esposti in CORS). frontend/src/utils/devicesApi.js (fetchAllDevices / fetchDevicesPage) usato da ClientOverviewPage, DeviceMetricsPage, DeviceEditModal, AlertRulesPanel, NewClientWizard; DevicesPage con ricerca e pagine.
+5. Soglie TV: GET/PUT /api/admin/tv-keys/settings (tv_settings: connector_offline_min 5, feed_min_severity high, feed_per_client 30, refresh_sec 5, popup_sec 30, stale_banner_sec 30), audit; /api/tv/dashboard restituisce tv_settings; pannello tv-thresholds in TvKeysPage.
+- Test: test_telegram_block_t 10/10, test_devices_pagination_block2 3/3, test_tv_settings_block2 3/3 (prima falliscono), iteration_183 22/22 + frontend OK.
+- Noto: test_tv_dashboard*.py vecchi chiamano la TV senza chiave (falliscono dal P0.5). nocui-v5 ListDevices chiama /api/devices?token= (non accettato dall'endpoint, già prima).
+- DOPO: BLOCCO 3 (CI con Mongo), BLOCCO 4 (sicurezza), poi reperibile del giorno, P3.1-2..6.

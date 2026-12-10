@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Trash, Plus, Play } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { fetchAllDevices } from "@/utils/devicesApi";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const SEV = { low: "Bassa", medium: "Media", high: "Alta", critical: "Critica" };
@@ -17,8 +18,8 @@ export const useClientsAndDevices = (clientId) => {
   useEffect(() => { axios.get(`${API}/clients`).then(({ data }) => setClients(data || [])).catch(() => {}); }, []);
   useEffect(() => {
     if (!clientId) { setDevices([]); return; }
-    axios.get(`${API}/devices`, { params: { client_id: clientId } })
-      .then(({ data }) => setDevices((Array.isArray(data) ? data : data?.devices || []).filter((d) => d.ip_address)))
+    fetchAllDevices({ client_id: clientId })
+      .then((data) => setDevices(data.filter((d) => d.ip_address)))
       .catch(() => setDevices([]));
   }, [clientId]);
   return { clients, devices };

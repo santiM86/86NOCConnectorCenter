@@ -5,8 +5,8 @@ import "@/components/tv/TvBoard.css";
 import { TvTopBar, TvNumbers, TvBoard, issueRows, isInfoAlert, isDense, usePages } from "@/components/tv/TvBoard";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-const REFRESH_INTERVAL = 5000;
-const POPUP_TTL_MS = 30000;
+// Soglie da Impostazioni › Schermi TV (arrivano con /tv/dashboard)
+const TV_CFG = { refresh_sec: 5, popup_sec: 30, stale_banner_sec: 30 };
 
 /* ---------- Audio alarm + popup criticals ---------- */
 function useAlarmSystem() {
@@ -33,7 +33,7 @@ function useAlarmSystem() {
   }, []);
   const pushPopup = useCallback((kind, client, title) => {
     setPopups(prev => {
-      const fresh = prev.filter(p => Date.now() - p.ts < POPUP_TTL_MS);
+      const fresh = prev.filter(p => Date.now() - p.ts < TV_CFG.popup_sec * 1000);
       if (fresh.some(p => p.client === client && p.title === title)) return fresh;
       return [...fresh, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, kind, client, title, ts: Date.now() }].slice(-3);
     });
@@ -100,7 +100,7 @@ function useAlarmSystem() {
   }, [soundOn, beep, pushPopup]);
   useEffect(() => {
     if (popups.length === 0) return;
-    const t = setInterval(() => setPopups(prev => prev.filter(p => Date.now() - p.ts < POPUP_TTL_MS)), 1000);
+    const t = setInterval(() => setPopups(prev => prev.filter(p => Date.now() - p.ts < TV_CFG.popup_sec * 1000)), 1000);
     return () => clearInterval(t);
   }, [popups.length]);
   const testAlarm = useCallback(() => {
@@ -133,16 +133,19 @@ export default function TvDashboardPage() {
   const [clock, setClock] = useState(new Date());
   const { soundOn, init, check, popups, dismiss, testAlarm } = useAlarmSystem();
 
+  const [refreshSec, setRefreshSec] = useState(TV_CFG.refresh_sec);
   useEffect(() => {
     load();
-    const a = setInterval(load, REFRESH_INTERVAL);
+    const a = setInterval(load, refreshSec * 1000);
     const b = setInterval(() => setClock(new Date()), 1000);
     return () => { clearInterval(a); clearInterval(b); };
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSec]);
   useEffect(() => { if (data) check(data); }, [data, check]);
   const load = () => axios.get(`${API}/tv/dashboard`, { headers: tvKey ? { "X-TV-Key": tvKey } : {} })
     .then(r => {
       setAuthError(false);
+      if (r.data?.tv_settings) { Object.assign(TV_CFG, r.data.tv_settings); setRefreshSec(TV_CFG.refresh_sec); }
       // P1.22: "aggiornato" solo se il backend ha prodotto dati NUOVI (non la cache di un calcolo fallito)
       if (r.data?.timestamp !== lastFreshRef.current.ts) lastFreshRef.current = { ts: r.data?.timestamp, at: Date.now() };
       setData(r.data);
@@ -169,7 +172,7 @@ export default function TvDashboardPage() {
     </div>
   );
   const staleSec = lastFreshRef.current.at ? Math.floor((clock.getTime() - lastFreshRef.current.at) / 1000) : 0;
-  const staleBanner = data && staleSec > 30 ? (
+  const staleBanner = data && staleSec > TV_CFG.stale_banner_sec ? (
     <div data-testid="tv-stale-banner" style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(127,29,29,0.92)",
       display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#fff", textAlign: "center" }}>
       <div style={{ fontSize: "clamp(32px, 6vw, 120px)", fontWeight: 900 }}>DATI NON AGGIORNATI</div>

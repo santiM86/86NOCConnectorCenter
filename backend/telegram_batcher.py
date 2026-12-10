@@ -98,8 +98,9 @@ async def autodelete_resolved(db) -> int:
         from telegram_notifier import delete_telegram_message
         cfg = await get_config(db)
         mins = int(cfg.get("telegram_autodelete_resolved_minutes") or 0)
-        if mins <= 0:
-            return 0
+        mode = str(cfg.get("telegram_autodelete_mode") or "replies")
+        if mins <= 0 or mode == "off":
+            return await _prune_records(db)
         cutoff = _now() - timedelta(minutes=mins)
         # Un alert rientrato puo' essere riaperto entro reopen_window_minutes (P1.3): il messaggio resta finche' non scade.
         alert_cutoff = _now() - timedelta(minutes=max(mins, int(cfg.get("reopen_window_minutes") or 0)))
@@ -109,8 +110,10 @@ async def autodelete_resolved(db) -> int:
         n = 0
         for m in msgs:
             ok_to_delete = False
-            if m.get("kind") == "recovery":
+            if m.get("kind") in ("recovery", "reply"):
                 ok_to_delete = datetime.fromisoformat(m["sent_at"]) <= cutoff
+            elif mode != "all":
+                continue
             else:
                 ids = m.get("alert_ids") or []
                 if not ids:
@@ -129,15 +132,22 @@ async def autodelete_resolved(db) -> int:
             if await delete_telegram_message(db, m["chat_id"], m["message_id"], token=cfg.get("telegram_bot_token") or None):
                 await db.telegram_messages.update_one({"id": m["id"]}, {"$set": {"deleted": True, "deleted_at": _now().isoformat()}})
                 n += 1
-        # pulizia record vecchi (>3 giorni)
-        await db.telegram_messages.delete_many({"sent_at": {"$lt": (_now() - timedelta(days=3)).isoformat()}})
-        await db.telegram_outbox.delete_many({"sent": True, "queued_at": {"$lt": (_now() - timedelta(days=2)).isoformat()}})
+        await _prune_records(db)
         if n:
             logger.info("[telegram] auto-delete: %d messaggi rimossi (alert rientrati)", n)
         return n
     except Exception as e:  # noqa: BLE001
         logger.error("telegram autodelete error: %s", e, exc_info=True)
         return 0
+
+
+async def _prune_records(db) -> int:
+    """Record tecnici: risposte 3 giorni; schede 30 giorni (servono per rispondere/aggiornare il filo)."""
+    old3 = (_now() - timedelta(days=3)).isoformat()
+    await db.telegram_messages.delete_many({"kind": {"$ne": "alert"}, "sent_at": {"$lt": old3}})
+    await db.telegram_messages.delete_many({"kind": "alert", "sent_at": {"$lt": (_now() - timedelta(days=30)).isoformat()}})
+    await db.telegram_outbox.delete_many({"sent": True, "queued_at": {"$lt": (_now() - timedelta(days=2)).isoformat()}})
+    return 0
 
 
 async def tick(db) -> None:

@@ -1,5 +1,5 @@
 """Device CRUD and credentials routes."""
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from typing import List, Optional, Dict, Any
 import uuid
 import re
@@ -41,8 +41,36 @@ async def create_device(device: DeviceCreate, current_user: dict = Depends(get_c
     return DeviceResponse(**device_doc, client_name=client["name"], has_credentials=False)
 
 
+DEVICES_PAGE_DEFAULT, DEVICES_PAGE_MAX = 100, 500
+
+
+def _devices_filter(devices: list, q: Optional[str], status: Optional[str], device_type: Optional[str],
+                    vital: Optional[bool]) -> list:
+    """BLOCCO 2c: filtri lato server + ordine stabile (nome, IP) prima della pagina."""
+    ql = (q or "").strip().lower()
+    out = []
+    for d in devices:
+        if status and str(d.get("status") or "") != status:
+            continue
+        if device_type and str(d.get("device_type") or "") != device_type:
+            continue
+        if vital is not None and bool(d.get("is_vital")) != vital:
+            continue
+        if ql and not any(ql in str(d.get(k) or "").lower() for k in ("name", "ip_address", "hostname", "client_name")):
+            continue
+        out.append(d)
+    out.sort(key=lambda d: (str(d.get("name") or "").lower(), str(d.get("ip_address") or "")))
+    return out
+
+
 @router.get("/devices")
-async def get_devices(client_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+async def get_devices(response: Response, client_id: Optional[str] = None, page: int = Query(1, ge=1),
+                      size: int = Query(DEVICES_PAGE_DEFAULT, ge=1, le=DEVICES_PAGE_MAX),
+                      q: Optional[str] = Query(None, max_length=100), status: Optional[str] = None,
+                      device_type: Optional[str] = None, vital: Optional[bool] = None,
+                      current_user: dict = Depends(get_current_user)):
+    """Lista paginata (default 100, max 500). Il corpo resta una lista; il totale è negli header
+    X-Total-Count / X-Total-Pages / X-Page / X-Page-Size."""
     query = {}
     if client_id:
         query["client_id"] = client_id
@@ -845,9 +873,18 @@ async def get_devices(client_id: Optional[str] = None, current_user: dict = Depe
         elif cid in _ds.offline_clients and st == "stale":
             d["status_reason"] = "agent_offline"
 
-    result = []
     for d in devices:
         d["client_name"] = client_map.get(d["client_id"], "")
+    devices = _devices_filter(devices, q, status, device_type, vital)
+    total = len(devices)
+    pages = max(1, -(-total // size))
+    devices = devices[(page - 1) * size: page * size]
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Total-Pages"] = str(pages)
+    response.headers["X-Page"] = str(page)
+    response.headers["X-Page-Size"] = str(size)
+    result = []
+    for d in devices:
         d["has_credentials"] = d["id"] in cred_device_ids
         try:
             result.append(DeviceResponse(**d))

@@ -10,6 +10,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Check, Copy, ArrowRight, SkipForward, CircleNotch as Loader2 } from "@phosphor-icons/react";
+import { fetchAllDevices } from "@/utils/devicesApi";
 
 const STEPS = ["Cliente", "Datto RMM", "Backup", "Monitor WAN", "Agent", "Riepilogo"];
 
@@ -139,8 +140,7 @@ export const NewClientWizard = ({ open, onClose, onCreated }) => {
           if (presetId && presetId !== "__none__") {
             try {
               const p = presets.find(x => x.id === presetId);
-              const dev = await axios.get(`${API}/devices`, { params: { client_id: client.id } });
-              const list = dev.data?.devices || dev.data || [];
+              const list = await fetchAllDevices({ client_id: client.id });
               const ips = list.map(d => d.ip_address || d.ip).filter(Boolean);
               if (p && ips.length) {
                 await axios.post(`${API}/devices/bulk-apply-settings`, {
