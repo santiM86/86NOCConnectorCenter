@@ -206,3 +206,45 @@ async def retention_apply(request: Request, current_user: dict = Depends(get_cur
 async def retention_apply_status(current_user: dict = Depends(get_current_user)):
     _admin(current_user)
     return await db.retention_runs.find_one({"_id": "retention_apply"}, {"_id": 0}) or {}
+
+
+async def _superadmin_confirm(request: Request, user: dict) -> dict:
+    if user.get("role") != "superadmin":
+        raise HTTPException(status_code=403, detail="Solo superadmin")
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = {}
+    if not isinstance(b, dict) or b.get("confirm") != "APPLICA":
+        raise HTTPException(status_code=400, detail="Conferma mancante: scrivere APPLICA")
+    return b
+
+
+@router.post("/alert-ids/apply")
+async def alert_ids_apply(request: Request, current_user: dict = Depends(get_current_user)):
+    """BLOCCO 2a: corregge id duplicati/mancanti (nessun alert cancellato) e crea l'indice univoco parziale."""
+    await _superadmin_confirm(request, current_user)
+    import data_maint
+    res = await data_maint.alert_ids_apply(db)
+    await _audit(current_user, {"action": "alert_ids_fixed", **res})
+    return res
+
+
+@router.get("/ping-retention")
+async def ping_retention_status(current_user: dict = Depends(get_current_user)):
+    _admin(current_user)
+    import data_maint
+    return {"ttl_days": await data_maint.ping_ttl_days(db), "daily_days": await data_maint.ping_daily_days(db), "target_days": 14}
+
+
+@router.post("/ping-retention/apply")
+async def ping_retention_apply(request: Request, current_user: dict = Depends(get_current_user)):
+    """BLOCCO 2d: storico ping da 30 a 14 giorni, solo con almeno 14 giorni di riepilogo giornaliero."""
+    await _superadmin_confirm(request, current_user)
+    import data_maint
+    try:
+        res = await data_maint.ping_retention_apply(db)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    await _audit(current_user, {"action": "ping_retention_14d", **res})
+    return res

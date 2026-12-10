@@ -532,10 +532,15 @@ async def run_backbone_watchdog(db, cfg_global: Dict[str, Any]) -> dict:
     emitted = 0
     resolved = 0
     now_iso = datetime.now(timezone.utc).isoformat()
+    from routes.topology_diagram import INFRA_TYPES
     clients = await db.clients.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(2000)
+    # BLOCCO 2b: la cascata si calcola solo per i clienti che hanno apparati di rete (prima: per tutti)
+    _with_infra = set(await db.managed_devices.distinct("client_id", {"device_type": {"$in": INFRA_TYPES}}))
     for client in clients:
         cid = client.get("id")
         cname = client.get("name") or cid
+        if cid not in _with_infra:
+            continue
         try:
             casc = await compute_switch_cascade(cid)
         except Exception as _se:
@@ -544,15 +549,18 @@ async def run_backbone_watchdog(db, cfg_global: Dict[str, Any]) -> dict:
         cascade = casc.get("cascade", []) or []
         if not cascade:
             continue
+        # BLOCCO 2b: stato degli switch della cascata in una sola query (prima: una per switch)
+        _ips = [n.get("ip") for n in cascade if n.get("ip") and n.get("uplink")]
+        _mds = {m["ip"]: m async for m in db.managed_devices.find(
+            {"client_id": cid, "ip": {"$in": _ips}},
+            {"_id": 0, "ip": 1, "status": 1, "consecutive_ping_failures": 1, "name": 1})} if _ips else {}
         for node in cascade:
             up = node.get("uplink")
             sw_ip = node.get("ip")
             if not up or not sw_ip:
                 continue
             dev_key = f"backbone:{cid}:{sw_ip}"
-            md = await db.managed_devices.find_one(
-                {"client_id": cid, "ip": sw_ip},
-                {"_id": 0, "status": 1, "consecutive_ping_failures": 1, "name": 1})
+            md = _mds.get(sw_ip)
             is_down = bool(md) and (
                 md.get("status") == "offline"
                 or int(md.get("consecutive_ping_failures") or 0) >= 2)

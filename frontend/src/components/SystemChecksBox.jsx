@@ -61,6 +61,28 @@ const RetentionApply = ({ isSuper }) => {
   );
 };
 
+const ConfirmAction = ({ isSuper, title, text, path, tid, status }) => {
+  const [conf, setConf] = useState(""); const [res, setRes] = useState(null);
+  const go = async () => { try { setRes((await axios.post(`${API}${path}`, { confirm: conf })).data); setConf(""); toast.success("Fatto"); } catch (e) { toast.error(errMsg(e)); } };
+  return (
+    <div className="space-y-1 pt-2 border-t border-[var(--bg-border)]" data-testid={tid}>
+      <div className="font-medium">{title}</div>
+      <div className="text-[var(--text-muted)]">{text}</div>
+      {status}
+      {isSuper ? <div className="flex gap-2"><Input value={conf} onChange={(e) => setConf(e.target.value)} placeholder="Scrivi APPLICA per confermare" className="h-8 text-xs" data-testid={`${tid}-confirm`} />
+        <Button size="sm" className="h-8" disabled={conf !== "APPLICA"} onClick={go} data-testid={`${tid}-btn`}>Applica</Button></div>
+        : <div className="text-[var(--text-muted)]">Applicabile solo dal superadmin.</div>}
+      <Out data={res} tid={`${tid}-out`} />
+    </div>
+  );
+};
+
+const PingStatus = () => {
+  const [st, setSt] = useState(null);
+  useEffect(() => { axios.get(`${API}/ping-retention`).then((r) => setSt(r.data)).catch(() => {}); }, []);
+  return st ? <div data-testid="ping-retention-status">Storico ping oggi: {st.ttl_days || "—"} giorni · riepilogo giornaliero disponibile: {st.daily_days} giorni (servono {st.target_days})</div> : null;
+};
+
 export const SystemChecksBox = ({ isSuper }) => (
   <div className="noc-panel p-4 text-xs space-y-3" data-testid="system-checks">
     <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1"><MagnifyingGlass size={13} /> Verifiche (sola lettura)</div>
@@ -68,5 +90,10 @@ export const SystemChecksBox = ({ isSuper }) => (
     <SimpleCheck label="Esegui verifica duplicati alerts.id" path="/verify/alert-ids" tid="verify-alert-ids" />
     <SimpleCheck label="Esegui verifica conservazione dati (stima)" path="/verify/retention" tid="verify-retention" />
     <RetentionApply isSuper={isSuper} />
+    <ConfirmAction isSuper={isSuper} tid="alert-ids-apply" path="/alert-ids/apply" title="Correggi id alert duplicati"
+      text="Per ogni id ripetuto tiene un solo alert (prima l'attivo, poi il più recente); gli altri ricevono un id nuovo e, se attivi, vengono chiusi come duplicati. Nessun alert viene cancellato. Poi crea l'indice univoco su alerts.id. Prima lancia la verifica duplicati qui sopra." />
+    <ConfirmAction isSuper={isSuper} tid="ping-retention-apply" path="/ping-retention/apply" title="Storico ping a 14 giorni"
+      status={<PingStatus />}
+      text="Porta lo storico ping grezzo da 30 a 14 giorni (il riepilogo giornaliero resta 12 mesi). Si attiva solo con almeno 14 giorni di riepilogo; MongoDB cancella i dati vecchi gradualmente in background." />
   </div>
 );

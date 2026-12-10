@@ -243,11 +243,15 @@ async def _compute_clients_overview() -> dict:
 
     alerts_by_client = defaultdict(alert_counts.empty, _counts)
     alerts_detail_by_client = defaultdict(list)
+    # BLOCCO 2b: ultimi 200 alert attivi di TUTTI i clienti in una sola aggregazione (prima: una query per cliente)
+    _recent = {r["_id"]: r["top"] async for r in db.alerts.aggregate([
+        {"$match": {"status": "active", "client_id": {"$in": list(alerts_by_client)}}},
+        {"$group": {"_id": "$client_id", "top": {"$topN": {"n": 200, "sortBy": {"created_at": -1}, "output": {
+            "id": "$id", "severity": "$severity", "title": "$title", "device_name": "$device_name", "created_at": "$created_at"}}}}},
+    ], allowDiskUse=True)}
     for cid in list(alerts_by_client):
         vset = vital_names_by_client.get(cid) or set()
-        async for a in db.alerts.find({"client_id": cid, "status": "active"},
-                                      {"_id": 0, "id": 1, "severity": 1, "title": 1, "device_name": 1, "created_at": 1}
-                                      ).sort("created_at", -1).limit(200):
+        for a in _recent.get(cid, []):
             adev = (a.get("device_name") or "").strip().lower()
             if adev and adev not in vset:
                 continue

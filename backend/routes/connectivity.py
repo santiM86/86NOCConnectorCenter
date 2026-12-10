@@ -40,7 +40,8 @@ _PERIOD_MAP = {
 async def ensure_index():
     """TTL su `ts` (30gg) + indice composito. Idempotente."""
     try:
-        await db.device_ping_history.create_index("ts", expireAfterSeconds=PING_TTL_DAYS * 86400)
+        _pr = await db.ops_settings.find_one({"_id": "ping_retention"}) or {}  # BLOCCO 2d: 14 gg da pagina
+        await db.device_ping_history.create_index("ts", expireAfterSeconds=int(_pr.get("days") or PING_TTL_DAYS) * 86400)
         await db.device_ping_history.create_index([("client_id", 1), ("device_ip", 1), ("ts", -1)])
     except Exception:
         pass

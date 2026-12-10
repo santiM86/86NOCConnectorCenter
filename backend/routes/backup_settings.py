@@ -60,6 +60,35 @@ def _public(st: dict) -> dict:
     }
 
 
+PROJECT_DIR = Path(__file__).resolve().parent.parent.parent
+_SYSTEM = ("/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys",
+           "/usr", "/var", "/var/lib", "/var/log", "/tmp", "/home", "/opt", "/srv", "/mnt", "/media")
+
+
+def _check_dir(d: str) -> str:
+    """Cartella dedicata ai backup: no percorsi di sistema, no la home o il progetto stessi (ok <progetto>/backups).
+    chmod 700 SOLO se la cartella viene creata ora: mai sui permessi di una cartella esistente."""
+    if not d.startswith("/") or ".." in d.split("/") or len(d) > 200:
+        raise HTTPException(status_code=422, detail="Cartella non valida (percorso assoluto)")
+    p = Path(d).resolve()
+    home = Path.home().resolve()
+    forbidden = {Path(x) for x in _SYSTEM} | {home, PROJECT_DIR, PROJECT_DIR / "backend", PROJECT_DIR / "frontend"}
+    inside_code = PROJECT_DIR in p.parents and p != PROJECT_DIR / "backups" and PROJECT_DIR / "backups" not in p.parents
+    if p in forbidden or len(p.parts) < 3 or inside_code:
+        raise HTTPException(status_code=422, detail="Cartella non ammessa: usare una cartella dedicata ai backup (es. <progetto>/backups)")
+    try:
+        if not p.exists():
+            p.mkdir(parents=True)
+            os.chmod(p, 0o700)
+        elif not p.is_dir() or not os.access(p, os.W_OK):
+            raise HTTPException(status_code=422, detail="Cartella esistente non scrivibile")
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail=f"Cartella non utilizzabile: {type(e).__name__}")
+    return str(p)
+
+
 @router.get("/settings")
 async def get_settings(current_user: dict = Depends(get_current_user)):
     _admin(current_user)
@@ -92,15 +121,7 @@ async def save_settings(request: Request, current_user: dict = Depends(get_curre
             raise HTTPException(status_code=422, detail="Collezioni escluse non valide (le principali non si possono escludere)")
         upd["exclude"] = ex
     if "dir" in b:
-        d = str(b["dir"]).strip()
-        if not d.startswith("/") or ".." in d or len(d) > 200:
-            raise HTTPException(status_code=422, detail="Cartella non valida (percorso assoluto)")
-        try:
-            Path(d).mkdir(parents=True, exist_ok=True)
-            os.chmod(d, 0o700)
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(status_code=422, detail=f"Cartella non utilizzabile: {type(e).__name__}")
-        upd["dir"] = d
+        upd["dir"] = _check_dir(str(b["dir"]).strip())
     upd.update(updated_by=current_user.get("email"), updated_at=datetime.now(timezone.utc).isoformat())
     await db.ops_settings.update_one({"_id": "backup"}, {"$set": upd}, upsert=True)
     await _audit(current_user, {"action": "backup_settings_saved", **{k: v for k, v in upd.items() if k != "updated_by"}})
