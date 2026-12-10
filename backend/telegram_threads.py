@@ -246,13 +246,14 @@ async def ask_note(db, chat_id: str, card: Dict[str, Any], label: str, tg_id: st
     await record_reply(db, res, chat_id, card.get("alert_ids") or [], kind="note_prompt", card_id=card.get("id"), tg_id=tg_id)
 
 
-async def add_note(db, card: Dict[str, Any], alert_ids: List[str], user: Dict[str, Any], text: str) -> int:
+async def add_note(db, card: Optional[Dict[str, Any]], alert_ids: List[str], user: Dict[str, Any], text: str,
+                   via: str = "telegram") -> int:
     """Salva la nota negli alert (notes[]) e la mostra sulla scheda."""
     text = str(text or "").strip()[:2000]
     if not text or not alert_ids:
         return 0
     name = user.get("name") or user.get("email") or "tecnico"
-    note = {"id": str(uuid.uuid4()), "text": text, "by": name, "by_id": user.get("id"), "at": _now().isoformat(), "via": "telegram"}
+    note = {"id": str(uuid.uuid4()), "text": text, "by": name, "by_id": user.get("id"), "at": _now().isoformat(), "via": via}
     r = await db.alerts.update_many({"id": {"$in": alert_ids}}, {"$push": {"notes": {"$each": [note], "$slice": -50}}})
     if card and card.get("kind") == "alert":
         card["status_lines"] = (card.get("status_lines") or []) + [tc.status_note(name, text)]

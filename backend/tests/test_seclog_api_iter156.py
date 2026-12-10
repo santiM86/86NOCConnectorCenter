@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iter 156: tests end-to-end API /api/seclog/* via public URL con admin + 2FA TOTP.
 Copre: ingest-manual, events, stats (400 senza client_id), verify (ok/tamper), admins PUT ricalcolo,
 settings 422 fuori range, report.pdf (header %PDF), alert in db.alerts.
@@ -54,7 +55,7 @@ def cleanup(hdr):
     try:
         import asyncio
         import sys
-        sys.path.insert(0, "/app/backend")
+        sys.path.insert(0, f"{_ROOT}/backend")
         from database import db  # type: ignore
         async def _c():
             for c in ("security_events", "security_chain_state", "security_admins",
@@ -69,7 +70,7 @@ def cleanup(hdr):
 def test_01_pre_cleanup_mongo():
     """Clear previous residue for CID to make test deterministic."""
     import asyncio, sys
-    sys.path.insert(0, "/app/backend")
+    sys.path.insert(0, f"{_ROOT}/backend")
     from database import db  # type: ignore
     async def _c():
         for c in ("security_events", "security_chain_state", "security_admins",
@@ -206,7 +207,7 @@ def test_11_verify_ok(hdr):
 def test_12_verify_tamper():
     """Alter directly in mongo an event and verify chain broken."""
     import asyncio, sys
-    sys.path.insert(0, "/app/backend")
+    sys.path.insert(0, f"{_ROOT}/backend")
     from database import db  # type: ignore
     import requests as rq
 

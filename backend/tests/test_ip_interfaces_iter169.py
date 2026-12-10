@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Test interfacce IP multiple / protezione IP principale. Esegui: cd /app/backend && python tests/test_ip_interfaces_iter169.py"""
 import asyncio
 import sys
 import uuid
 from datetime import datetime, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 import ip_interfaces  # noqa: E402
 from database import db  # noqa: E402
 from mac_follow import apply_mac_follow  # noqa: E402

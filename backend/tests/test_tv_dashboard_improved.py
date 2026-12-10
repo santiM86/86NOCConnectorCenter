@@ -9,6 +9,7 @@ Tests the 3-column layout data structure with enriched fields:
 """
 import pytest
 import requests
+import argus_test_auth  # chiave TV dei test (tests/_support)
 import os
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
@@ -17,9 +18,10 @@ BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 class TestTvDashboardApiNoAuth:
     """TV Dashboard API should be accessible WITHOUT authentication"""
     
-    def test_tv_dashboard_no_auth_required(self):
-        """GET /api/tv/dashboard should return 200 without any auth headers"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+    def test_tv_dashboard_requires_key(self):
+        """Dal P0.5 la TV vuole una chiave schermo: senza chiave 401, con chiave 200"""
+        assert requests.get(f"{BASE_URL}/api/tv/dashboard").status_code == 401
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200, f"Expected 200, got {response.status_code}"
         data = response.json()
         assert "timestamp" in data
@@ -33,7 +35,7 @@ class TestTvDashboardResponseStructure:
     @pytest.fixture(scope="class")
     def dashboard_data(self):
         """Fetch dashboard data once for all tests in this class"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         return response.json()
     
@@ -66,7 +68,7 @@ class TestOfflineDevicesEnriched:
     
     @pytest.fixture(scope="class")
     def dashboard_data(self):
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         return response.json()
     
     def test_offline_devices_is_array(self, dashboard_data):
@@ -99,7 +101,7 @@ class TestAlertsEnriched:
     
     @pytest.fixture(scope="class")
     def dashboard_data(self):
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         return response.json()
     
     def test_alerts_is_array(self, dashboard_data):
@@ -130,7 +132,7 @@ class TestIncidentsEnriched:
     
     @pytest.fixture(scope="class")
     def dashboard_data(self):
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         return response.json()
     
     def test_incidents_is_array(self, dashboard_data):
@@ -161,7 +163,7 @@ class TestConnectorsEnriched:
     
     @pytest.fixture(scope="class")
     def dashboard_data(self):
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         return response.json()
     
     def test_connectors_is_array(self, dashboard_data):
@@ -192,7 +194,7 @@ class TestTickerEnriched:
     
     @pytest.fixture(scope="class")
     def dashboard_data(self):
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         return response.json()
     
     def test_ticker_is_array(self, dashboard_data):
@@ -223,7 +225,7 @@ class TestLowTonerData:
     
     @pytest.fixture(scope="class")
     def dashboard_data(self):
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         return response.json()
     
     def test_low_toner_is_array(self, dashboard_data):
@@ -253,7 +255,7 @@ class TestClientSummaries:
     
     @pytest.fixture(scope="class")
     def dashboard_data(self):
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         return response.json()
     
     def test_clients_is_array(self, dashboard_data):

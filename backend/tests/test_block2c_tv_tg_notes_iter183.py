@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 # Iter 183 – BLOCCO 2c devices pagination, TV thresholds, Telegram autodelete/morning preview, alert notes
 import os
 import subprocess
@@ -190,7 +191,7 @@ def test_tg_morning_preview(admin):
 # --- Alert notes
 def _mongo(js):
     env = {}
-    for line in open("/app/backend/.env"):
+    for line in open(f"{_ROOT}/backend/.env"):
         if "=" in line:
             k, v = line.strip().split("=", 1)
             env[k] = v.strip('"')

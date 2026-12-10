@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P0.2 prova allarme (b) + dead man's switch (c). Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_alert_guard_p02.py"""
 import asyncio
 import os
 import sys
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 import alert_engine as ae  # noqa: E402
 import telegram_notifier  # noqa: E402

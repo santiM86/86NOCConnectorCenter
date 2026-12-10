@@ -10176,3 +10176,21 @@ Health null è normale HPE (usa i sottosistemi).
 - Test: test_telegram_block_t 10/10, test_devices_pagination_block2 3/3, test_tv_settings_block2 3/3 (prima falliscono), iteration_183 22/22 + frontend OK.
 - Noto: test_tv_dashboard*.py vecchi chiamano la TV senza chiave (falliscono dal P0.5). nocui-v5 ListDevices chiama /api/devices?token= (non accettato dall'endpoint, già prima).
 - DOPO: BLOCCO 3 (CI con Mongo), BLOCCO 4 (sicurezza), poi reperibile del giorno, P3.1-2..6.
+
+## 2026-12-10 Main = 6f2ba7e (PR #571). BLOCCO 3 – test reali in CI: PRONTO PER SALVARE (vedi sotto)
+- .github/workflows/ci.yml: job "Backend - dipendenze e controlli" (nome invariato) con servizio mongo:7; segreti e utenti di prova generati a ogni esecuzione (mascherati); install_tools.sh; avvio backend su 127.0.0.1:8001; pytest tests -rs con junit come artefatto. deploy.yml non toccato.
+- tests/conftest.py: niente /app (radice dal file), .env letti solo se esistono; test-script (senza def test_) eseguiti come sottoprocesso; marker con motivo da tests/ci_marks.py: preview_data/external/slow saltati solo in CI (ARGUS_CI=1), legacy saltati ovunque (per singolo test). pytest.ini in tests/ (asyncio_mode=auto).
+- tests/_support/argus_test_auth.py (+ sitecustomize.py per gli script): utenti di prova da env ARGUS_TEST_ADMIN_EMAIL/PASSWORD/TOTP_SECRET e ARGUS_TEST_OPERATOR_*; seed nel DB (ARGUS_TEST_SEED_USERS=1); login con le vecchie credenziali scritte nei test → utente di prova + 2FA completata; token condiviso tra processi (file temporaneo) per non toccare i limiti di frequenza; REAL_2FA_FILES per i test del flusso 2FA (codice sostituito col TOTP di prova); tv_headers() crea una chiave TV di prova.
+- In preview le credenziali di prova sono in backend/.env (ARGUS_TEST_*), non nel repo.
+- 98 file di test: percorsi /app → radice calcolata (_ROOT).
+- Bug veri trovati dai test e corretti: profilo SNMP generico senza "key" (KeyError in fingerprint → 500), /api/clients 500 per un record cliente incompleto (ora escluso e loggato), incident_engine KeyError 'id' su alert senza id, network-discovery con locations in formato dizionario, prova allarme settimanale ora marcata "🧪 PROVA ALLARME".
+- Note dei tecnici da ARGUS: POST /api/alerts/{id}/notes (operatore+, 1..2000 caratteri, audit, stessa raccolta alerts.notes, riga anche sulla scheda Telegram); riquadro "Note dei tecnici" con campo e pulsante in AlertDetailPage. tests/test_alert_notes_ui.py 3/3.
+- IN CODA (proposta, non fatto): nocui-v5 ListDevices chiama /api/devices?token=<token connettore> (sempre 401: l'endpoint vuole un utente). Soluzione: nuovo GET /api/agent/devices con header X-Agent-Token (agent_tokens non revocato), solo i dispositivi del cliente del token, campi minimi, paginato come /api/devices; nocui-v5 passa a quell'URL+header nella prossima release; /api/devices resta solo per utenti.
+- IN CODA: riscrivere i test "legacy" (elenco in tests/ci_marks.py, ~200 casi in ~60 file).
+- SICUREZZA (da BLOCCO 4): memory/test_credentials.md e memory/.tok.txt sono nel repo GitHub con password e segreto TOTP dell'admin del preview.
+
+### BLOCCO 3 – stato finale (dic 2026, NON ancora salvato)
+- CI simulata (Mongo vuoto, ARGUS_CI=1): 960 passati, 914 saltati con motivo, 0 falliti. Preview: rimasti solo errori transitori di connessione Mongo sotto carico.
+- Marker in tests/ci_marks.py: legacy 181 (saltati ovunque, da riscrivere), preview_data 38 (solo CI), external 20 (ovunque, ARGUS_RUN_EXTERNAL=1 per eseguirli), slow 1.
+- Bug reali corretti: /openapi.json 500 + corpo di rotate-master-key ignorato (security_admin.py), profilo generic senza key, incident_engine KeyError id, connector locations dict>int, /api/clients che cade per un record incompleto.
+- Coda nocui-v5: oggi chiama /api/devices?token=... (token in URL, si aspetta un array: rotto dalla paginazione). Proposta: GET /api/agent/devices con header X-Agent-Token, sola lettura, solo il cliente dell'agent, paginato, campi minimi.

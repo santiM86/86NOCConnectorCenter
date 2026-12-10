@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Switch (hardware SNMP): 1 messaggio apertura + dedup + 1 messaggio di RIENTRO su Telegram."""
 import asyncio
 import os
@@ -5,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dotenv import load_dotenv
-load_dotenv("/app/backend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
 
 from database import db
 import alert_engine

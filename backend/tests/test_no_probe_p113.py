@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.13 cliente senza sonda: dispositivi 'senza dati' (non offline), nessun alert per dispositivo, UN solo alert sonda.
 Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_no_probe_p113.py"""
 import asyncio
 import sys
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 CID, GONE = "test-p113", "test-p113-deleted"

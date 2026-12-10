@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Dati demo per screenshot TV (P1.23): N clienti di test con problemi misti.
 Uso: cd /app/backend && set -a && . ./.env && set +a && python tests/seed_tv_demo.py 6   |   ... --clean"""
 import asyncio
 import sys
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 P = "tvdemo-"

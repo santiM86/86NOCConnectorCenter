@@ -8,8 +8,28 @@ on:
 
 jobs:
   backend:
+    # Nome invariato: è il controllo obbligatorio della protezione di main.
     name: Backend - dipendenze e controlli
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      ARGUS_CI: "1"
+      MONGO_URL: mongodb://localhost:27017
+      DB_NAME: argus_ci
+      CORS_ORIGINS: http://localhost:3000
+      REACT_APP_BACKEND_URL: http://127.0.0.1:8001
+      ARGUS_DATA_DIR: ${{ github.workspace }}/.ci-data
+      ARGUS_TEST_SEED_USERS: "1"
+      ARGUS_TEST_SPREAD_IP: "1"
+      ARGUS_TEST_ADMIN_EMAIL: ci-admin@argus-test.it
+      ARGUS_TEST_OPERATOR_EMAIL: ci-operator@argus-test.it
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,6 +45,38 @@ jobs:
           ruff check --select E9,F63,F7,F82 backend --exclude backend/tests,backend/backend
       - name: Compilazione di tutti i file Python
         run: python -m compileall -q backend -x 'backend/(tests|backend)/'
+      - name: Segreti di prova generati per questa esecuzione
+        run: |
+          gen() { python -c "import secrets;print(secrets.token_urlsafe(32))"; }
+          for k in JWT_SECRET SECRET_KEY ENCRYPTION_KEY; do v=$(gen); echo "::add-mask::$v"; echo "$k=$v" >> "$GITHUB_ENV"; done
+          a="Ci!$(gen)9a"; o="Ci!$(gen)9a"; t=$(python -c "import pyotp;print(pyotp.random_base32())")
+          for v in "$a" "$o" "$t"; do echo "::add-mask::$v"; done
+          { echo "ARGUS_TEST_ADMIN_PASSWORD=$a"; echo "ARGUS_TEST_OPERATOR_PASSWORD=$o"; echo "ARGUS_TEST_TOTP_SECRET=$t"; } >> "$GITHUB_ENV"
+          mkdir -p .ci-data frontend
+          echo "REACT_APP_BACKEND_URL=$REACT_APP_BACKEND_URL" > frontend/.env
+          printf 'MONGO_URL=%s\nDB_NAME=%s\n' "$MONGO_URL" "$DB_NAME" > backend/.env
+      - name: Strumenti di backup (mongodump, rclone) come sul server
+        run: bash backend/scripts/install_tools.sh
+      - name: Avvio del backend (MongoDB 7 di servizio)
+        working-directory: backend
+        run: |
+          nohup python -m uvicorn server:app --host 127.0.0.1 --port 8001 > ../backend-ci.log 2>&1 &
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8001/api/health > /dev/null && exit 0; sleep 2; done
+          cat ../backend-ci.log; exit 1
+      - name: Test backend (pytest)
+        working-directory: backend
+        run: python -m pytest tests -q -rs -p no:cacheprovider --junitxml=../pytest-ci.xml
+      - name: Log del backend se qualcosa fallisce
+        if: failure()
+        run: tail -n 300 backend-ci.log
+      - name: Rapporto dei test
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-ci
+          path: |
+            pytest-ci.xml
+            backend-ci.log
 
   frontend:
     name: Frontend - build

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 # Seed/cleanup TEST device with secondary_ips for UI test iter169 (usage: python3 seed_ui_iter169.py seed|clean)
 import os
 import sys
@@ -5,7 +6,7 @@ from datetime import datetime, timezone
 
 from pymongo import MongoClient
 
-for line in open("/app/backend/.env"):
+for line in open(f"{_ROOT}/backend/.env"):
     if "=" in line:
         k, v = line.strip().split("=", 1)
         os.environ.setdefault(k, v.strip('"'))

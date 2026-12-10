@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Iteration 94 — Backend regression for POSITIVE-RECOVERY auto-resolution.
 
@@ -26,8 +27,8 @@ import requests
 from dotenv import load_dotenv
 from motor.motor_asyncio import AsyncIOMotorClient
 
-load_dotenv("/app/frontend/.env")
-load_dotenv("/app/backend/.env")
+load_dotenv(f"{_ROOT}/frontend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
 
 BASE_URL = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
 MONGO_URL = os.environ["MONGO_URL"]
@@ -235,7 +236,7 @@ def test_emit_recovery_notice_writes_resolved(loop, db):
     """Directly call the helper to prove any recovery source_type is inserted
     as 'resolved' (covers device_recovery / connector_recovery pattern)."""
     import sys
-    sys.path.insert(0, "/app/backend")
+    sys.path.insert(0, f"{_ROOT}/backend")
     from alert_engine import _emit_recovery_notice, _mk_alert
 
     cid = f"TEST_{uuid.uuid4().hex[:12]}"
@@ -267,7 +268,7 @@ def test_emit_recovery_notice_writes_resolved(loop, db):
 def test_connector_recovery_insertion_pattern_is_resolved():
     """Static-source check: connector_watchdog inserts connector_recovery
     with status='resolved' explicitly (never active)."""
-    src = open("/app/backend/connector_watchdog.py", encoding="utf-8").read()
+    src = open(f"{_ROOT}/backend/connector_watchdog.py", encoding="utf-8").read()
     idx = src.find('"source_type": "connector_recovery"')
     assert idx > 0, "connector_recovery insertion block not found"
     # inspect the surrounding insert_one block

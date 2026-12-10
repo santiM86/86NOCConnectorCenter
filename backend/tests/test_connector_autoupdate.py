@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Test suite for Connector Auto-Update bug fix (v3.6.16)
 
@@ -261,7 +262,7 @@ class TestNoActiveUpdate:
         # Lazy import — only when this test runs — to avoid env-load issues
         # at collection time.
         from dotenv import load_dotenv
-        load_dotenv("/app/backend/.env")
+        load_dotenv(f"{_ROOT}/backend/.env")
         from motor.motor_asyncio import AsyncIOMotorClient
         mongo_url = os.environ["MONGO_URL"]
         db_name = os.environ.get("DB_NAME", "test_database")

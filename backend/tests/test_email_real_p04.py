@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P0.4 email: niente invii finti. Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_email_real_p04.py"""
 import asyncio
 import os
 import sys
 import uuid
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 from notifications import NotificationService, NotificationPriority  # noqa: E402
 

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Test coerenza vitalità SRVDC tra TV dashboard, Overview clients e Devices.
 Bug fix: liveness_resolver.PositiveEvidence applicato in tv_dashboard/overview/alert_hygiene
@@ -13,7 +14,7 @@ import pyotp
 import pytest
 import requests
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 
 BASE_URL = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
 ADMIN_EMAIL = "info@86bit.it"

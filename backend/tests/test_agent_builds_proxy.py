@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Backend tests for the GitHub Release proxy endpoints introduced in
 NOC con agent Go v4 (iteration 80).
 
@@ -227,7 +228,7 @@ class TestHelloCompletionDetection:
         agent_ws.py lines 215-244 to ensure the helper is exposed and the
         condition for ambiguous-target completion works."""
         import sys
-        sys.path.insert(0, "/app/backend")
+        sys.path.insert(0, f"{_ROOT}/backend")
         from routes.agent_ws import _normalize_ver  # type: ignore
 
         # Case A: target matches → completed
@@ -262,7 +263,7 @@ class TestHelloCompletionDetection:
                 })
                 # Simulate the patch the hello handler would apply
                 import sys
-                sys.path.insert(0, "/app/backend")
+                sys.path.insert(0, f"{_ROOT}/backend")
                 from routes.agent_ws import _normalize_ver  # type: ignore
                 doc = await db.managed_agents.find_one({"agent_id": aid})
                 target_n = _normalize_ver(doc.get("update_target_version"))

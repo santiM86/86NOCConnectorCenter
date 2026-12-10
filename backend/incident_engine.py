@@ -87,7 +87,7 @@ async def _open_incident(client_id: str, alerts: list[dict], entity: str, kind: 
     top = max(SEV_RANK.get(a.get("severity") or "low", 0) for a in alerts)
     existing = await db.incidents.find_one({"client_id": client_id, "auto_entity": entity, "status": {"$in": ["open", "in_progress"]},
                                             "updated_at": {"$gte": (_now() - timedelta(hours=6)).isoformat()}}, {"_id": 0})
-    ids = [a["id"] for a in alerts]
+    ids = [a["id"] for a in alerts if a.get("id")]
     now = _now().isoformat()
     tl = [{"action": "alert", "user": "ARGUS", "timestamp": a.get("created_at"), "note": f"[{a.get('severity')}] {a.get('title')}"} for a in alerts]
     if existing:

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 # Multi-device port (iter 165): GET /api/devices/{ip}/switch-ports - prev_device suppression + multi-device payload
 import os
 import time
@@ -9,8 +10,8 @@ import requests
 from dotenv import load_dotenv
 from motor.motor_asyncio import AsyncIOMotorClient
 
-load_dotenv("/app/backend/.env")
-load_dotenv("/app/frontend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
+load_dotenv(f"{_ROOT}/frontend/.env")
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
 CID = "TEST_MULTI165"
 SW = "10.165.0.1"

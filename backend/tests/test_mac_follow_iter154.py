@@ -1,9 +1,10 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Test aggancio MAC → IP (mac_follow) + fingerprint profili TP-Link. Esegui: cd /app/backend && python tests/test_mac_follow_iter154.py"""
 import asyncio
 import sys
 import uuid
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 from mac_follow import apply_mac_follow  # noqa: E402
 from device_profiles import fingerprint  # noqa: E402

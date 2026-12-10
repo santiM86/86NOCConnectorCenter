@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Registro accessi AdS: ingest + catena hash + tamper + alert. cd /app/backend && set -a && . ./.env && set +a && python tests/test_security_log_iter155.py"""
 import asyncio
 import sys
 import uuid
 from datetime import datetime, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 from security_log import ingest_security_events, verify_chain  # noqa: E402
 

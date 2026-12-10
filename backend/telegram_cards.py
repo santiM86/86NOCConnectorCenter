@@ -261,6 +261,8 @@ def fmt_card(a: Dict[str, Any], device: Optional[Dict[str, Any]] = None,
     site = a.get("site_name") or device.get("site_name") or device.get("site")
     head = f"{icon} {lbl} · <b>{esc(a.get('client_name') or 'Cliente sconosciuto')}</b>" + (f" · {esc(site)}" if site else "")
     lines = [head, f"<b>Cosa:</b> {esc(what(a, kind))}"]
+    if str(a.get("device_name") or "").upper().startswith("ARGUS-PROVA-ALLARME"):
+        lines.insert(0, "🧪 <b>PROVA ALLARME</b> settimanale – nessun intervento richiesto")
     dev = [x for x in (a.get("device_name"), a.get("device_ip") or device.get("ip"), TYPES[kind][0] if kind else None) if x]
     if dev:
         lines.append("<b>Dispositivo:</b> " + " · ".join(esc(x) for x in dict.fromkeys(dev)))

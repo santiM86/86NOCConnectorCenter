@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.22/23 dati TV: vitali senza dati visibili e stessi numeri della Panoramica.
 Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_tv_parity_p123.py"""
 import asyncio
@@ -5,7 +6,7 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 CID = f"test-tvpar-{uuid.uuid4().hex[:5]}"

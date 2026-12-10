@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P2.1b Datto: datto_last_seen in epoch ms deve rispettare la finestra 30 min.
 Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_datto_fresh_p21.py"""
 import asyncio
 import sys
 import time
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 CID = "p21-datto-test"
@@ -35,7 +36,7 @@ async def main():
         ok += 1
         print("3. datto_fresh: epoch ms/ISO/assente OK")
         # 4. pagina cliente (/api/devices) usa la stessa regola
-        src = open("/app/backend/routes/devices.py").read()
+        src = open(f"{_ROOT}/backend/routes/devices.py").read()
         assert "datto_fresh(" in src, "routes/devices.py non usa datto_fresh"
         ok += 1
         print("4. lista dispositivi usa la stessa regola OK")

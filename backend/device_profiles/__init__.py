@@ -1140,6 +1140,7 @@ PROFILES: list[dict[str, Any]] = [
 
     # ---------------- Generic SNMP fallback ----------------
     {
+        "key": "generic_snmp",
         "family": "generic",
         "label": "Device SNMP generico (fallback)",
         "description": "Fallback per device senza fingerprint specifico. Usa solo OID standard MIB-II.",

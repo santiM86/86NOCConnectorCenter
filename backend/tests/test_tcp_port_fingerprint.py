@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Test suite for NOC Connector TCP Port Fingerprint Probe feature (v3.6.13)
 
@@ -17,11 +18,11 @@ from datetime import datetime, timezone
 from dotenv import load_dotenv
 
 # Load env from backend/.env and frontend/.env so BASE_URL / MONGO_URL / DB_NAME are set
-load_dotenv("/app/backend/.env")
-load_dotenv("/app/frontend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
+load_dotenv(f"{_ROOT}/frontend/.env")
 
 # Ensure backend modules are importable for direct unit test of _guess_endpoint_type
-BACKEND_DIR = "/app/backend"
+BACKEND_DIR = f"{_ROOT}/backend"
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 

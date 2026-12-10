@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iteration 135 — backup `source` tag ('vm' | '365') on the three surfaces.
 
 Covers:
@@ -13,7 +14,7 @@ import pytest
 import requests
 from dotenv import dotenv_values
 
-_env = dotenv_values("/app/frontend/.env")
+_env = dotenv_values(f"{_ROOT}/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or _env.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
 if not BASE_URL:
     raise RuntimeError("REACT_APP_BACKEND_URL missing")
@@ -156,7 +157,7 @@ def test_aggregation_unit_vm_priority():
     """Directly exercise the 'vm' branch which live data cannot currently hit."""
     import asyncio
     import sys
-    sys.path.insert(0, "/app/backend")
+    sys.path.insert(0, f"{_ROOT}/backend")
     from backup_aggregation import build_backup_by_client
 
     class FakeCursor:
@@ -193,7 +194,7 @@ def test_aggregation_unit_vm_priority():
 def test_aggregation_unit_365_when_no_vm():
     import asyncio
     import sys
-    sys.path.insert(0, "/app/backend")
+    sys.path.insert(0, f"{_ROOT}/backend")
     from backup_aggregation import build_backup_by_client
 
     class FakeCursor:

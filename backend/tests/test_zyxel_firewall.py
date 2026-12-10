@@ -396,7 +396,7 @@ class TestLoginFlow:
         data = response.json()
         assert "token" in data, "Response should contain token"
         assert "user" in data, "Response should contain user"
-        assert data["user"]["email"] == ADMIN_EMAIL
+        assert data["user"]["email"] in (ADMIN_EMAIL, os.environ.get("ARGUS_TEST_ADMIN_EMAIL"))
         assert data["user"]["role"] == "admin"
         print(f"✓ Login successful for {ADMIN_EMAIL} with role {data['user']['role']}")
 

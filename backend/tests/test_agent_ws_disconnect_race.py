@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """v4.18.x — Test della race-condition di disconnect fixata in agent_ws.py.
 
 Scenario: l'agent v4 si riconnette con lo stesso `agent_id`. Il vecchio
@@ -24,7 +25,7 @@ os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 os.environ.setdefault("DB_NAME", "test_database")
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 
 from routes import agent_ws as ws_mod  # noqa: E402
 

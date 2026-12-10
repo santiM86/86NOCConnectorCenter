@@ -1,8 +1,9 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Cleanup TEST_ maintenance windows created by iter128 UI test + check /api/auth/me 403 origin."""
 import requests, pyotp
 from dotenv import dotenv_values
 
-BASE = dotenv_values("/app/frontend/.env")["REACT_APP_BACKEND_URL"].rstrip("/")
+BASE = dotenv_values(f"{_ROOT}/frontend/.env")["REACT_APP_BACKEND_URL"].rstrip("/")
 S = "NMHDJNO53WLTOSREUXWERE6FDH5TAKC3"
 
 r = requests.post(f"{BASE}/api/auth/login", json={"email": "info@86bit.it", "password": "Ariel17051986@!@86"}, timeout=30)

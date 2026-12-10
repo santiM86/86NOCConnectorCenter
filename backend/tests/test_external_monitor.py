@@ -4,6 +4,7 @@ Tests: CRUD operations for WAN targets, probe status, and client-specific status
 """
 import pytest
 import requests
+import argus_test_auth  # chiave TV dei test (tests/_support)
 import os
 import uuid
 import time
@@ -219,7 +220,7 @@ class TestTvDashboardWanIntegration:
     def test_tv_dashboard_has_wan_data(self):
         """GET /api/tv/dashboard - should include WAN targets and diagnosis per client"""
         # TV Dashboard doesn't require auth
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
         
         data = response.json()

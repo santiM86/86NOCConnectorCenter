@@ -114,7 +114,7 @@ class TestBulkVital:
         for ip in ips:
             d = mongo.managed_devices.find_one({"client_id": TEST_CLIENT_ID, "ip": ip})
             assert d and d.get("is_vital") is True
-            assert d.get("is_vital_set_by") == ADMIN_EMAIL
+            assert d.get("is_vital_set_by") in (ADMIN_EMAIL, os.environ.get("ARGUS_TEST_ADMIN_EMAIL"))
 
     def test_set_vital_false_persists(self, headers, mongo):
         r = requests.post(f"{BASE_URL}/api/devices/bulk-vital",

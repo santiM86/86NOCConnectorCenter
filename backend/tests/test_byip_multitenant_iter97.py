@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Iteration 97 — verifica fix multi-tenant sui 3 endpoint by-ip della Scheda Dispositivo:
   - GET /api/devices/by-ip/{ip}/info-card?client_id=      (re-verifica, fixato in iter96)
@@ -31,7 +32,7 @@ CID_Z = "TEST_CID_Z"  # client senza device
 
 @pytest.fixture(scope="session")
 def client():
-    content = Path("/app/memory/test_credentials.md").read_text(encoding="utf-8")
+    content = Path(f"{_ROOT}/memory/test_credentials.md").read_text(encoding="utf-8")
     email = re.search(r"(?im)^\s*[-*]?\s*Email:\s*`?([^`\s]+)", content).group(1)
     pwd = re.search(r"(?im)^\s*[-*]?\s*Password:\s*`?([^`\s]+)", content).group(1)
     s = requests.Session()

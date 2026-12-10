@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Smoke test 2: verify server -> agent commands.
 
 Spawns the agent, then issues a force_lan_scan and a get_metrics command via
@@ -17,7 +18,7 @@ import pymongo
 
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
-AGENT_BIN = "/app/noc-agent/build/bin/nocagent"
+AGENT_BIN = f"{_ROOT}/noc-agent/build/bin/nocagent"
 BACKEND_HTTP = "http://localhost:8001"
 BACKEND_WS = "ws://localhost:8001/api/agent/ws"
 CLIENT_ID = "cmd-smoke"
@@ -102,7 +103,7 @@ update:
 
 def run_admin_command_test(agent_id: str) -> int:
     """Login as admin and call /api/agents/{id}/command for ping + get_metrics."""
-    creds_path = Path("/app/memory/test_credentials.md")
+    creds_path = Path(f"{_ROOT}/memory/test_credentials.md")
     if not creds_path.exists():
         print("[cmd-smoke] WARN: test_credentials.md missing — skipping admin path")
         return 0

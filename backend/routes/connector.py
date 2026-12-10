@@ -4708,6 +4708,7 @@ async def connector_network_discovery(request: Request):
             # Top location escluse current
             top_key, top_count = None, 0
             for k, c in locs.items():
+                c = (c.get("count") or 0) if isinstance(c, dict) else (c or 0)
                 if c > top_count:
                     top_key, top_count = k, c
             if not top_key or top_count < NORMAL_THRESHOLD or top_key == cur_key:

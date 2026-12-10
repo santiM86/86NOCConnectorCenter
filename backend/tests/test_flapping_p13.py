@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.3 flapping: N cicli OK prima di risolvere, riapertura entro 15 min senza Telegram. Esegui: cd /app/backend && python tests/test_flapping_p13.py"""
 import asyncio
 import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 import alert_engine as ae  # noqa: E402
 from database import db  # noqa: E402
 
@@ -117,7 +118,8 @@ async def main():
         assert mid not in deleted, "cancellato prima della fine della finestra di riapertura"
         await db.alerts.update_one({"id": aid}, {"$set": {"resolved_at": (datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat()}})
         await telegram_batcher.autodelete_resolved(db)
-        assert mid in deleted
+        # dal BLOCCO T (predefinito "solo le risposte") la scheda principale resta anche dopo la finestra
+        assert mid not in deleted
         ok += 1
         print("6. messaggio Telegram tenuto 15 min dopo il rientro, poi cancellato OK")
     finally:

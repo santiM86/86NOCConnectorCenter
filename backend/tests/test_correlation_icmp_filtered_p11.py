@@ -1,9 +1,10 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.1 — falsi "ICMP FILTERED L2" sui server quando Datto e' momentaneamente non affidabile.
 Test puri (niente MongoDB). Esegui: cd /app/backend && python -m pytest -v tests/test_correlation_icmp_filtered_p11.py
 """
 import sys
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from correlation_engine import verdict_generic, verdict_server  # noqa: E402
 
 

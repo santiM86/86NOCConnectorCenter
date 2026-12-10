@@ -1,4 +1,5 @@
 """Client CRUD routes."""
+import logging
 from fastapi import APIRouter, Depends, HTTPException
 from typing import List
 import uuid
@@ -39,7 +40,13 @@ async def create_client(client: ClientCreate, current_user: dict = Depends(get_c
 @router.get("/clients", response_model=List[ClientResponse])
 async def get_clients(current_user: dict = Depends(get_current_user)):
     clients = await db.clients.find({}, {"_id": 0}).to_list(1000)
-    return [ClientResponse(**c) for c in clients]
+    out = []
+    for c in clients:  # un record incompleto non deve rompere l'elenco di tutti i clienti
+        try:
+            out.append(ClientResponse(**{"description": "", "contact_email": "", "created_at": "", **c}))
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger(__name__).warning("cliente %s escluso dall'elenco: %s", c.get("id"), str(e)[:200])
+    return out
 
 
 @router.get("/clients/{client_id}", response_model=ClientResponse)

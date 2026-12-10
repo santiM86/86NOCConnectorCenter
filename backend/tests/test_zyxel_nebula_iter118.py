@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iteration 118 — Zyxel Nebula (NCC OpenAPI) integration tests.
 
 Copre: config read-only, test connessione, organizations (cache + refresh),
@@ -25,7 +26,7 @@ TOTP_SECRET = "NMHDJNO53WLTOSREUXWERE6FDH5TAKC3"
 
 @pytest.fixture(scope="session")
 def test_credentials():
-    p = Path("/app/memory/test_credentials.md")
+    p = Path(f"{_ROOT}/memory/test_credentials.md")
     if not p.exists():
         pytest.skip("missing /app/memory/test_credentials.md")
     content = p.read_text(encoding="utf-8")

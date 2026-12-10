@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 # API tests iter169: multi-interface devices (secondary_ips), promote-interface, ip-repair, auto-moves, ip-follow settings
 import os
 import sys
@@ -10,7 +11,7 @@ import pytest
 import requests
 from pymongo import MongoClient
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
 API = f"{BASE_URL}/api"

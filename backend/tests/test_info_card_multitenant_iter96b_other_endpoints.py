@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Iteration 96b — verifica se ALTRI endpoint by-ip sono ancora vulnerabili al leak
 cross-tenant (stessa classe di bug del info-card, ma NON fixata).
@@ -25,7 +26,7 @@ CID_Y = "TEST_CID_Y2"
 
 @pytest.fixture(scope="session")
 def client():
-    content = Path("/app/memory/test_credentials.md").read_text(encoding="utf-8")
+    content = Path(f"{_ROOT}/memory/test_credentials.md").read_text(encoding="utf-8")
     email = re.search(r"(?im)^\s*[-*]?\s*Email:\s*`?([^`\s]+)", content).group(1)
     pwd = re.search(r"(?im)^\s*[-*]?\s*Password:\s*`?([^`\s]+)", content).group(1)
     s = requests.Session()

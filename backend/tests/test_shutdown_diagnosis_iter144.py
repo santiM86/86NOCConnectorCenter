@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iter144 — Diagnosi spegnimento (porta switch + orario abituale + Datto lastSeen).
 Esecuzione: cd /app/backend && python tests/test_shutdown_diagnosis_iter144.py
 """
@@ -12,7 +13,7 @@ from dotenv import load_dotenv
 from motor.motor_asyncio import AsyncIOMotorClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-load_dotenv("/app/backend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
 
 API = "https://noc-alert-hub-2.preview.emergentagent.com"
 CID = "da3d6e40-b3e5-4d46-9787-dde328a3aa36"

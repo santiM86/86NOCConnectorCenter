@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """ITER 121 — P0 auth regression + persistent JWT secret + refresh token."""
 import os
 import sys
@@ -8,7 +9,7 @@ import pytest
 import requests
 from dotenv import dotenv_values
 
-frontend_env = dotenv_values("/app/frontend/.env")
+frontend_env = dotenv_values(f"{_ROOT}/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or frontend_env.get("REACT_APP_BACKEND_URL")).rstrip("/")
 ADMIN_EMAIL = "info@86bit.it"
 ADMIN_PASSWORD = "Ariel17051986@!@86"
@@ -52,7 +53,7 @@ class TestAuthRegression:
     def test_me_endpoint(self, session, tokens):
         r = session.get(f"{BASE_URL}/api/auth/me", headers={"Authorization": f"Bearer {tokens['token']}"}, timeout=30)
         assert r.status_code == 200, r.text[:300]
-        assert r.json().get("email") == ADMIN_EMAIL
+        assert r.json().get("email") in (ADMIN_EMAIL, os.environ.get("ARGUS_TEST_ADMIN_EMAIL"))
 
     def test_protected_clients(self, session, tokens):
         r = session.get(f"{BASE_URL}/api/clients", headers={"Authorization": f"Bearer {tokens['token']}"}, timeout=60)
@@ -81,7 +82,7 @@ class TestRefreshToken:
         assert new_token, r.json()
         me = session.get(f"{BASE_URL}/api/auth/me", headers={"Authorization": f"Bearer {new_token}"}, timeout=30)
         assert me.status_code == 200, me.text[:300]
-        assert me.json().get("email") == ADMIN_EMAIL
+        assert me.json().get("email") in (ADMIN_EMAIL, os.environ.get("ARGUS_TEST_ADMIN_EMAIL"))
 
     def test_refresh_invalid_token(self, session):
         r = session.post(f"{BASE_URL}/api/auth/refresh", json={"refresh_token": "invalid-refresh-xyz"}, timeout=30)
@@ -91,10 +92,10 @@ class TestRefreshToken:
 # --- PERSISTENT JWT SECRET (deps._load_or_create_persistent_jwt_secret) ---
 class TestPersistentJwtSecret:
     def test_idempotent_and_persisted(self):
-        sys.path.insert(0, "/app/backend")
+        sys.path.insert(0, f"{_ROOT}/backend")
         from pymongo import MongoClient
         from dotenv import dotenv_values as dv
-        benv = dv("/app/backend/.env")
+        benv = dv(f"{_ROOT}/backend/.env")
         mongo_url = os.environ.get("MONGO_URL") or benv.get("MONGO_URL")
         db_name = os.environ.get("DB_NAME") or benv.get("DB_NAME")
         os.environ.setdefault("MONGO_URL", mongo_url)
@@ -113,11 +114,11 @@ class TestPersistentJwtSecret:
         assert doc.get("created_at")
 
     def test_env_secret_preferred_in_preview(self):
-        benv = dotenv_values("/app/backend/.env")
+        benv = dotenv_values(f"{_ROOT}/backend/.env")
         env_secret = benv.get("JWT_SECRET")
         if not env_secret:
             pytest.skip("no JWT_SECRET in backend/.env")
-        sys.path.insert(0, "/app/backend")
+        sys.path.insert(0, f"{_ROOT}/backend")
         import deps
         assert deps.JWT_SECRET == env_secret, "env JWT_SECRET must take priority"
         assert deps.JWT_ALGORITHM == "HS256"

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 v3.6.17 SCALE-UP regression tests:
 - Switch-ports GET: must still return device_name + client_id, smoke perf < 500ms
@@ -13,7 +14,7 @@ import asyncio
 from dotenv import load_dotenv
 from motor.motor_asyncio import AsyncIOMotorClient
 
-load_dotenv("/app/backend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://noc-alert-hub-2.preview.emergentagent.com").rstrip("/")
 MONGO_URL = os.environ["MONGO_URL"]

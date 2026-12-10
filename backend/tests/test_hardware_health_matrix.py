@@ -8,6 +8,7 @@ Tests:
 """
 import pytest
 import requests
+import argus_test_auth  # chiave TV dei test (tests/_support)
 import os
 from datetime import datetime, timezone
 
@@ -19,13 +20,13 @@ class TestTvDashboardHardwareHealth:
     
     def test_tv_dashboard_returns_200(self):
         """TV dashboard endpoint should be accessible without auth"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
         print("PASS: GET /api/tv/dashboard returns 200")
     
     def test_tv_dashboard_has_clients_array(self):
         """Response should have clients array"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         data = response.json()
         assert "clients" in data, "Response missing 'clients' field"
@@ -34,7 +35,7 @@ class TestTvDashboardHardwareHealth:
     
     def test_tv_dashboard_client_has_hardware_health_field(self):
         """Each client should have hardware_health field (dict or null)"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         data = response.json()
         
@@ -54,7 +55,7 @@ class TestTvDashboardHardwareHealth:
     
     def test_tv_dashboard_client_has_ilo_server_count(self):
         """Each client should have ilo_server_count field (int)"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         data = response.json()
         
@@ -69,7 +70,7 @@ class TestTvDashboardHardwareHealth:
     
     def test_tv_dashboard_no_ilo_means_null_health(self):
         """Clients with ilo_server_count=0 should have hardware_health=null"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         data = response.json()
         
@@ -86,13 +87,13 @@ class TestClientHardwareHealthEndpoint:
     
     def test_hardware_health_endpoint_returns_200(self):
         """Endpoint should return 200 for valid client_id"""
-        response = requests.get(f"{BASE_URL}/api/tv/clients/{TEST_CLIENT_ID}/hardware-health")
+        response = requests.get(f"{BASE_URL}/api/tv/clients/{TEST_CLIENT_ID}/hardware-health", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
         print(f"PASS: GET /api/tv/clients/{TEST_CLIENT_ID}/hardware-health returns 200")
     
     def test_hardware_health_response_structure(self):
         """Response should have client_id, ilo_server_count, subsystems, per_device"""
-        response = requests.get(f"{BASE_URL}/api/tv/clients/{TEST_CLIENT_ID}/hardware-health")
+        response = requests.get(f"{BASE_URL}/api/tv/clients/{TEST_CLIENT_ID}/hardware-health", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         data = response.json()
         
@@ -112,7 +113,7 @@ class TestClientHardwareHealthEndpoint:
     
     def test_hardware_health_subsystems_structure(self):
         """If subsystems is not null, it should have 8 keys"""
-        response = requests.get(f"{BASE_URL}/api/tv/clients/{TEST_CLIENT_ID}/hardware-health")
+        response = requests.get(f"{BASE_URL}/api/tv/clients/{TEST_CLIENT_ID}/hardware-health", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         data = response.json()
         
@@ -132,7 +133,7 @@ class TestClientHardwareHealthEndpoint:
     
     def test_hardware_health_per_device_structure(self):
         """per_device items should have device_ip, device_name, subsystems"""
-        response = requests.get(f"{BASE_URL}/api/tv/clients/{TEST_CLIENT_ID}/hardware-health")
+        response = requests.get(f"{BASE_URL}/api/tv/clients/{TEST_CLIENT_ID}/hardware-health", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         data = response.json()
         
@@ -157,7 +158,7 @@ class TestClientHardwareHealthEndpoint:
     def test_hardware_health_nonexistent_client(self):
         """Nonexistent client_id should return ilo_server_count=0, subsystems=null, per_device=[]"""
         fake_client_id = "00000000-0000-0000-0000-000000000000"
-        response = requests.get(f"{BASE_URL}/api/tv/clients/{fake_client_id}/hardware-health")
+        response = requests.get(f"{BASE_URL}/api/tv/clients/{fake_client_id}/hardware-health", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200, f"Expected 200, got {response.status_code}"
         
         data = response.json()

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Deploy produzione (flusso esistente token + deploy.sh) — iter171.
 Esegui: cd /app/backend && python -m pytest -v tests/test_deploy_pipeline_iter171.py
 """
@@ -13,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, "/app/backend")
-ROOT = Path("/app")
+sys.path.insert(0, f"{_ROOT}/backend")
+ROOT = Path(_ROOT)
 TOKEN = "tok-" + "z" * 28
 
 
@@ -98,7 +99,7 @@ def test_requirements_public_only():
 # ── /api/version ───────────────────────────────────────────────────────────────
 def test_version_endpoint(client):
     r = client.get("/api/version")
-    head = subprocess.run(["git", "-C", "/app", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    head = subprocess.run(["git", "-C", _ROOT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     assert r.status_code == 200 and r.json()["commit"] == head and r.json()["started_at"]
 
 
@@ -144,7 +145,7 @@ def test_deploy_sh_stops_on_pip_failure(tmp_path):
     _Capture.calls.clear()
     env = {**os.environ, "NOC_REPO_DIR": str(repo), "HOME": str(tmp_path),
            "NOC_DEPLOY_REPORT_URL": f"http://127.0.0.1:{srv.server_port}/report"}
-    r = subprocess.run(["bash", "/app/deploy.sh"], env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["bash", f"{_ROOT}/deploy.sh"], env=env, capture_output=True, text=True, timeout=60)
     srv.shutdown()
     log = (repo / "deploy.log").read_text()
     assert r.returncode != 0, log

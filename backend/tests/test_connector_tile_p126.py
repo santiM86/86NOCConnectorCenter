@@ -1,8 +1,9 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.26 riquadro CONNETTORE = stesso stato sonda di Panoramica/TV. Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_connector_tile_p126.py"""
 import asyncio
 import sys
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 
 ADMIN = {"id": "t", "email": "t@x", "role": "admin"}
 

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Iteration 96 — MULTI-TENANT ISOLATION del device info-card.
 
@@ -33,7 +34,7 @@ CID_Z = "TEST_CID_Z"  # client senza quell'IP
 
 @pytest.fixture(scope="session")
 def credentials():
-    content = Path("/app/memory/test_credentials.md").read_text(encoding="utf-8")
+    content = Path(f"{_ROOT}/memory/test_credentials.md").read_text(encoding="utf-8")
     email = re.search(r"(?im)^\s*[-*]?\s*Email:\s*`?([^`\s]+)", content)
     pwd = re.search(r"(?im)^\s*[-*]?\s*Password:\s*`?([^`\s]+)", content)
     if not email or not pwd:

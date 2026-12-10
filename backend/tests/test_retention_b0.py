@@ -21,6 +21,9 @@ def oid(days_ago):
 async def main():
     ok = 0
     now = datetime.now(timezone.utc)
+    for c, f in (("agent_logs", {"agent_id": TAG}), ("alerts", {"client_id": CID}),
+                 ("device_ping_history", {"client_id": CID}), ("device_ping_daily", {"client_id": CID})):
+        await db[c].delete_many(f)  # residui di esecuzioni precedenti
 
     # 1. i nuovi log agent hanno expire_at Date a 14 giorni
     from routes import agent_ws

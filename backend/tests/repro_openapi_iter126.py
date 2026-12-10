@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iter126 — repro: /openapi.json 500 due to `from __future__ import annotations` + body model."""
 import os
 import re
@@ -7,9 +8,9 @@ import pyotp
 import requests
 from dotenv import dotenv_values
 
-fe = dotenv_values("/app/frontend/.env")
+fe = dotenv_values(f"{_ROOT}/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or fe["REACT_APP_BACKEND_URL"]).rstrip("/")
-c = Path("/app/memory/test_credentials.md").read_text()
+c = Path(f"{_ROOT}/memory/test_credentials.md").read_text()
 EMAIL = re.search(r'(?im)^\s*-\s*Email:\s*`([^`]+)`', c).group(1)
 PWD = re.search(r'(?im)^\s*-\s*Password:\s*`([^`]+)`', c).group(1)
 SECRET = re.search(r'`([A-Z2-7]{32})`', c).group(1)

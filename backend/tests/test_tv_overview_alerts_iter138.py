@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iter 138 — Focus review request:
 - TV dashboard: cache + no auth + alert_feed dedup + only active alerts
 - Overview clients: cache + auth
@@ -12,6 +13,7 @@ from datetime import datetime, timezone, timedelta
 import pytest
 import pyotp
 import requests
+import argus_test_auth  # chiave TV dei test (tests/_support)
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL must be set"
@@ -49,7 +51,7 @@ def auth_headers(token):
 
 def test_tv_dashboard_public_and_fast():
     t0 = time.monotonic()
-    r = requests.get(f"{BASE_URL}/api/tv/dashboard", timeout=30)
+    r = requests.get(f"{BASE_URL}/api/tv/dashboard", timeout=30, headers=argus_test_auth.tv_headers())
     dt1 = time.monotonic() - t0
     assert r.status_code == 200, r.text
     j = r.json()
@@ -57,7 +59,7 @@ def test_tv_dashboard_public_and_fast():
     assert dt1 < 5, f"first call too slow: {dt1:.2f}s"
     # second call, should be cached
     t1 = time.monotonic()
-    r2 = requests.get(f"{BASE_URL}/api/tv/dashboard", timeout=30)
+    r2 = requests.get(f"{BASE_URL}/api/tv/dashboard", timeout=30, headers=argus_test_auth.tv_headers())
     dt2 = time.monotonic() - t1
     assert r2.status_code == 200
     assert dt2 < 1.0, f"cached call too slow: {dt2:.2f}s"
@@ -65,14 +67,14 @@ def test_tv_dashboard_public_and_fast():
 
 @pytest.mark.asyncio
 async def test_tv_alert_feed_only_active_and_dedup():
-    r = requests.get(f"{BASE_URL}/api/tv/dashboard", timeout=30)
+    r = requests.get(f"{BASE_URL}/api/tv/dashboard", timeout=30, headers=argus_test_auth.tv_headers())
     assert r.status_code == 200
     feed = r.json().get("alert_feed", [])
     # Cross-check IDs against active alerts directly in DB (bypass /api/alerts
     # limit=1000 pagination; TV feed prioritizes critical which may be older).
     from motor.motor_asyncio import AsyncIOMotorClient
     from dotenv import load_dotenv
-    load_dotenv("/app/backend/.env")
+    load_dotenv(f"{_ROOT}/backend/.env")
     mc = AsyncIOMotorClient(os.environ["MONGO_URL"])
     db = mc[os.environ["DB_NAME"]]
     ids = [a.get("id") for a in feed if a.get("id")]
@@ -202,7 +204,7 @@ async def test_resolve_recovered_device_alerts_isolated():
 
         # Run hygiene (import from repo)
         import sys
-        sys.path.insert(0, "/app/backend")
+        sys.path.insert(0, f"{_ROOT}/backend")
         from alert_hygiene import resolve_recovered_device_alerts
         # Force the hygiene function to use the same DB
         n = await resolve_recovered_device_alerts(db)

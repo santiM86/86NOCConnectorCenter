@@ -1,8 +1,9 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Repro indipendente scenario NAS01 duplicato per iter157."""
 import asyncio
 import sys
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 from mac_follow import apply_mac_follow  # noqa: E402
 

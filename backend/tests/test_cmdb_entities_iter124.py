@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iteration 124 — CMDB Unified Inventory / Entity Resolution endpoints."""
 import os
 import re
@@ -8,7 +9,7 @@ import pytest
 import requests
 from dotenv import dotenv_values
 
-frontend_env = dotenv_values("/app/frontend/.env")
+frontend_env = dotenv_values(f"{_ROOT}/frontend/.env")
 base_url = os.environ.get("REACT_APP_BACKEND_URL") or frontend_env.get("REACT_APP_BACKEND_URL")
 if not base_url:
     raise RuntimeError("REACT_APP_BACKEND_URL missing")
@@ -19,7 +20,7 @@ TOTP_SECRET = "NMHDJNO53WLTOSREUXWERE6FDH5TAKC3"
 
 @pytest.fixture(scope="module")
 def creds():
-    p = Path("/app/memory/test_credentials.md")
+    p = Path(f"{_ROOT}/memory/test_credentials.md")
     if not p.exists():
         pytest.skip("missing credentials file")
     c = p.read_text(encoding="utf-8")
