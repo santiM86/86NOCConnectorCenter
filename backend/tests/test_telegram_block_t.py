@@ -191,7 +191,7 @@ async def morning_noise(db) -> int:
     mk = lambda i, st: {"id": f"n{i}", "client_id": "c8", "client_name": "Rumore", "status": "active",  # noqa: E731
                         "severity": "critical", "title": st, "source_type": st, "created_at": f"2026-12-10T0{i}:00:00+00:00"}
     noise = ["kev_exposure", "osint_cert_expiry", "datto_sync_stale", "patch_missing", "license_expiry", "cve_match"]
-    real = ["corr_server_down", "backup", "redfish_direct", "osint_c2", "external_monitor"]
+    real = ["corr_server_down", "backup", "redfish_direct", "osint_c2", "external_monitor", "datto_server_offline"]
     await db.alerts.insert_many([mk(i, st) for i, st in enumerate(noise + real)])
     rows = await ae.morning_digest_rows(db)
     r = next(x for x in rows if x["client_name"] == "Rumore")

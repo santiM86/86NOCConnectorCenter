@@ -36,6 +36,8 @@ async def main():
     print("1. valori predefiniti; solo admin OK")
     assert "da 3 a 60" in await expect(400, tv.write_tv_settings({"refresh_sec": 2}, current_user=ADMIN))
     await expect(400, tv.write_tv_settings({"feed_min_severity": "low"}, current_user=ADMIN))
+    await expect(400, tv.write_tv_settings({"refresh_sec": 4.7}, current_user=ADMIN))
+    await expect(400, tv.write_tv_settings({"refresh_sec": True}, current_user=ADMIN))
     s = await tv.write_tv_settings({"refresh_sec": 10, "connector_offline_min": 15, "feed_min_severity": "critical"}, current_user=ADMIN)
     assert s["refresh_sec"] == 10 and s["connector_offline_min"] == 15 and s["popup_sec"] == 30
     assert await db.audit_logs.count_documents({"resource_type": "tv_settings"}) == 1

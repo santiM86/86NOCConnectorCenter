@@ -385,7 +385,7 @@ def keyboard(ref: str, base_url: str = "", path: str = "", resolved: bool = Fals
 # Riepilogo mattutino: solo ciò che è GIÙ o guasto reale; niente rumore (vulnerabilità, patch, certificati, licenze, sync Datto).
 MORNING_INCLUDE_RX = (r"^(corr_|vital|zyxel|external_monitor|wan_|isp_|site_|backup|vmbackup|redfish|ilo|vendor_|"
                       r"predictive|hyperv_vm|connector|agent_|osint_c2|seclog|security|rogue|port_link|switch_)|offline|down")
-MORNING_NOISE_RX = r"kev|cve|vuln|patch|cert|licen|sync|datto|osint_new_port|new_devices"
+MORNING_NOISE_RX = r"kev|cve|vuln|patch|cert|licen|sync|osint_new_port|new_devices"
 VULN_RX = r"kev|cve|vuln"
 
 

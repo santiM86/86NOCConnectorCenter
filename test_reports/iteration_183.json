@@ -1,0 +1,35 @@
+{
+  "summary": "Tested BLOCCO 2c (paginated /api/devices), the TV thresholds, Telegram auto-delete, the morning-summary preview and alert notes, on both backend and frontend. Backend: 22/22 pytest checks pass. Frontend: every requested flow works (devices search, total and pager; client page; device metrics; alert rules panel; alert notes panel; tg-autodelete save, reload and restore; tv-thresholds invalid toast, valid save, reload and restore). One medium logic bug: the real morning summary drops 'Datto server offline' alerts because the noise filter blocks every source type containing 'datto', not only the sync ones.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "telegram_cards.morning_relevant (real 08:00 summary)", "issue": "MORNING_NOISE_RX contains the bare word 'datto', so morning_relevant('datto_server_offline') == False (also datto_device_offline). The spec says only 'sync Datto' is noise. A real Datto server offline alert is a real outage, yet it is left out of the summary. The preview hides this because telegram_samples.morning_rows() includes 'Server Datto offline da 2 h' without going through the filter. Fix: replace 'datto' with 'datto_sync' (e.g. 'datto_sync|sync') and add a unit test for datto_server_offline -> True."},
+      {"endpoint": "PUT /api/admin/tv-keys/settings", "issue": "int(body[k]) silently truncates floats (4.7 -> 4) and accepts booleans (True -> 1). Low impact."},
+      {"endpoint": "GET /api/devices", "issue": "Pagination is applied before DeviceResponse validation. Rows that fail validation are dropped after slicing, so a page can hold fewer than 'size' items while X-Total-Count still counts them. Low impact."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Client overview /client/<id>", "issue": "The same fetchAllDevices request (client_id, page=1, size=500) is sent twice on load. Duplicate network call only, not functional.", "affected_selectors": []}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_block2c_tv_tg_notes_iter183.py", "/app/test_reports/pytest/iter183.xml"],
+  "action_items": [
+    "Narrow MORNING_NOISE_RX so that datto_server_offline / datto_device_offline are kept in the morning summary (only datto_sync_* is noise)",
+    "Optional: reject non-integer and boolean values in the TV settings PUT",
+    "Optional: remove the duplicate devices fetch on ClientOverviewPage"
+  ],
+  "critical_code_review_comments": [
+    "telegram_cards.py: MORNING_NOISE_RX 'datto' is too broad (see backend minor issue)",
+    "devices.py get_devices still loads up to 1000/5000 docs per collection and paginates in memory. Fine at the current scale (48 devices), but the server-side paging does not reduce DB load.",
+    "Pagination beyond 100 or 500 could not be exercised for real in the UI: the env has only 48 devices (40 on the biggest client). page/size slicing was verified with size=5 (page 1 + page 2 == size=10, no overlap)."
+  ],
+  "updated_files": ["/app/backend/tests/test_block2c_tv_tg_notes_iter183.py"],
+  "success_rate": {"backend": "100% (22/22)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "A TEST_ operator user was created and then deleted. Temporary notes were pushed onto 2 existing alerts (acc48769-... and the first alert returned by /api/alerts) and pulled again by id; each alert is left with notes: [] (an empty array) instead of the note. All settings were restored: TV 5/high/30/5/30/30, Telegram autodelete replies/10.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login is info@86bit.it + TOTP. Wait about 3s on /login before filling the fields, or the email field may lose its value. A TOTP code cannot be reused within the same 30s window. The biggest client is da3d6e40-b3e5-4d46-9787-dde328a3aa36 with 40 devices; the whole env has 48 devices. The new test file is backend/tests/test_block2c_tv_tg_notes_iter183.py; run it with -p no:xdist."
+}

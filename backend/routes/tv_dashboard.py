@@ -107,10 +107,8 @@ async def write_tv_settings(body: dict, current_user: dict = Depends(get_current
     patch = {}
     for k, (lo, hi) in _TV_LIMITS.items():
         if k in body:
-            try:
-                v = int(body[k])
-            except (TypeError, ValueError):
-                v = lo - 1
+            raw = body[k]
+            v = int(raw) if isinstance(raw, (int, str)) and not isinstance(raw, bool) and str(raw).strip().lstrip("-").isdigit() else lo - 1
             if not lo <= v <= hi:
                 raise HTTPException(status_code=400, detail=f"Valore fuori limite per {k}: da {lo} a {hi}")
             patch[k] = v
