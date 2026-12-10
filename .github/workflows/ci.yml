@@ -23,7 +23,7 @@ jobs:
       ARGUS_CI: "1"
       MONGO_URL: mongodb://localhost:27017
       DB_NAME: argus_ci
-      CORS_ORIGINS: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:8001
       REACT_APP_BACKEND_URL: http://127.0.0.1:8001
       ARGUS_DATA_DIR: ${{ github.workspace }}/.ci-data
       ARGUS_CONNECTOR_STORAGE: ${{ github.workspace }}/.ci-data/connector_updates
@@ -57,7 +57,9 @@ jobs:
           echo "REACT_APP_BACKEND_URL=$REACT_APP_BACKEND_URL" > frontend/.env
           printf 'MONGO_URL=%s\nDB_NAME=%s\n' "$MONGO_URL" "$DB_NAME" > backend/.env
       - name: Strumenti di backup (mongodump, rclone) come sul server
-        run: bash backend/scripts/install_tools.sh
+        run: |
+          bash backend/scripts/install_tools.sh
+          echo "$GITHUB_WORKSPACE/backend/bin" >> "$GITHUB_PATH"
       - name: Avvio del backend (MongoDB 7 di servizio)
         working-directory: backend
         run: |
