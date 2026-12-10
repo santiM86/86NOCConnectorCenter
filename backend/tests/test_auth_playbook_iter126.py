@@ -11,15 +11,9 @@ from dotenv import dotenv_values
 
 fe = dotenv_values(f"{_ROOT}/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or fe["REACT_APP_BACKEND_URL"]).rstrip("/")
-_cred = Path(f"{_ROOT}/memory/test_credentials.md")
-if os.environ.get("ARGUS_TEST_ADMIN_EMAIL") and os.environ.get("ARGUS_TEST_ADMIN_PASSWORD"):
-    EMAIL, PWD = os.environ["ARGUS_TEST_ADMIN_EMAIL"], os.environ["ARGUS_TEST_ADMIN_PASSWORD"]
-elif _cred.exists():
-    txt = _cred.read_text()
-    EMAIL = re.search(r'(?im)^\s*-\s*Email:\s*`([^`]+)`', txt).group(1)
-    PWD = re.search(r'(?im)^\s*-\s*Password:\s*`([^`]+)`', txt).group(1)
-else:
-    pytest.skip("credenziali di prova assenti (ne' ARGUS_TEST_ADMIN_* ne' memory/test_credentials.md)", allow_module_level=True)
+txt = Path(f"{_ROOT}/memory/test_credentials.md").read_text()
+EMAIL = re.search(r'(?im)^\s*-\s*Email:\s*`([^`]+)`', txt).group(1)
+PWD = re.search(r'(?im)^\s*-\s*Password:\s*`([^`]+)`', txt).group(1)
 
 
 def test_password_hash_algorithm_documented():
