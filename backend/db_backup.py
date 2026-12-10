@@ -1,8 +1,8 @@
-"""BLOCCO 0 backup MongoDB: mongodump --gzip --archive, rotazione 7 giornalieri + 4 settimanali,
+"""BLOCCO 0 / 0-bis backup MongoDB (tutto da Impostazioni > Backup, nessuna riga di comando): mongodump --gzip --archive, rotazione 7 giornalieri + 4 settimanali,
 copia fuori dal server con rclone, esito su Telegram e in backup_runs (Stato sistema), prova di ripristino.
 
 Configurazione (backend/.env, nessuna credenziale qui: rclone le tiene nel suo rclone.conf):
-  BACKUP_DIR             cartella locale dei backup (default /var/backups/argus)
+  BACKUP_DIR             cartella locale dei backup (default <progetto>/backups, fuori da git)
   BACKUP_RCLONE_REMOTE   destinazione rclone, es. b2:argus-backup/prod  (vuoto = solo locale + avviso)
   BACKUP_RCLONE_CONFIG   percorso di rclone.conf (opzionale)
   BACKUP_KEEP_DAILY      default 7
@@ -10,6 +10,7 @@ Configurazione (backend/.env, nessuna credenziale qui: rclone le tiene nel suo r
   BACKUP_EXCLUDE         collezioni da escludere (virgola); default = EXCLUDE_DEFAULT
 """
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -19,7 +20,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 # Ricostruibili o temporanee: cache, lock, contatori, sessioni/token (dopo un ripristino si rifa' il login), code in uscita.
 EXCLUDE_DEFAULT = [
@@ -36,6 +37,86 @@ MAIN_COLLECTIONS = [
     "maintenance_windows", "audit_logs", "ai_settings", "oncall_config", "escalation_rules",
 ]
 RESTORE_DB = "argus_restore_test"
+BIN_DIR = Path(__file__).resolve().parent / "bin"
+DEST_TYPES = {  # campi visibili / segreti (cifrati, mai restituiti) per tipo di destinazione rclone
+    "b2": {"fields": ["account"], "secrets": ["key"], "obscure": []},
+    "s3": {"fields": ["provider", "endpoint", "region", "access_key_id"], "secrets": ["secret_access_key"], "obscure": []},
+    "sftp": {"fields": ["host", "port", "user"], "secrets": ["pass"], "obscure": ["pass"]},
+    "webdav": {"fields": ["url", "vendor", "user"], "secrets": ["pass"], "obscure": ["pass"]},
+}
+
+
+def tool(name: str) -> Optional[str]:
+    """Strumento installato dal deploy in backend/bin, altrimenti quello di sistema."""
+    p = BIN_DIR / name
+    return str(p) if p.exists() else shutil.which(name)
+
+
+def tool_versions() -> dict:
+    out = {}
+    for n, arg in (("mongodump", "--version"), ("mongorestore", "--version"), ("rclone", "version")):
+        t = tool(n)
+        try:
+            v = subprocess.run([t, arg], capture_output=True, text=True, timeout=20).stdout.splitlines()[0] if t else None
+        except Exception:  # noqa: BLE001
+            v = None
+        out[n] = {"path": t, "version": v, "ok": bool(v), "bundled": bool(t and t.startswith(str(BIN_DIR)))}
+    return out
+
+
+def _obscure(pw: str) -> str:
+    r = subprocess.run([tool("rclone") or "rclone", "obscure", "-"], input=pw, capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        raise RuntimeError("rclone obscure fallito")
+    return r.stdout.strip()
+
+
+def rclone_env(dest: dict, secrets: dict, crypt_pw: Optional[str]) -> Tuple[dict, str]:
+    """Config rclone SOLO in memoria (variabili RCLONE_CONFIG_*), mai su disco. Ritorna (env, remote)."""
+    t = dest.get("type")
+    spec = DEST_TYPES[t]
+    env = {"RCLONE_CONFIG_ARGUSDST_TYPE": t}
+    for f in spec["fields"]:
+        if dest.get(f):
+            env[f"RCLONE_CONFIG_ARGUSDST_{f.upper()}"] = str(dest[f])
+    for f in spec["secrets"]:
+        v = secrets.get(f) or ""
+        env[f"RCLONE_CONFIG_ARGUSDST_{f.upper()}"] = _obscure(v) if f in spec["obscure"] and v else v
+    if t == "s3" and not dest.get("provider"):
+        env["RCLONE_CONFIG_ARGUSDST_PROVIDER"] = "Other"
+    path = (dest.get("path") or "").strip().rstrip("/")
+    remote = f"argusdst:{path}"
+    if crypt_pw:
+        env.update({"RCLONE_CONFIG_ARGUSCRYPT_TYPE": "crypt", "RCLONE_CONFIG_ARGUSCRYPT_REMOTE": remote,
+                    "RCLONE_CONFIG_ARGUSCRYPT_PASSWORD": _obscure(crypt_pw)})
+        remote = "arguscrypt:"
+    return env, remote.rstrip("/")
+
+
+async def load_settings(db) -> dict:
+    return await db.ops_settings.find_one({"_id": "backup"}) or {}
+
+
+async def load_cfg(db) -> dict:
+    """Impostazioni della pagina Backup (prevalgono) sopra i default/.env."""
+    c = cfg()
+    st = await load_settings(db)
+    for k in ("keep_daily", "keep_weekly"):
+        if st.get(k) is not None:
+            c[k] = int(st[k])
+    if st.get("dir"):
+        c["dir"] = Path(st["dir"])
+    if st.get("exclude") is not None:
+        c["exclude"] = list(st["exclude"])
+    c.update(enabled=bool(st.get("enabled")), time=st.get("time") or "02:30", rclone_env={}, dest_type=None)
+    dest = st.get("dest") or {}
+    if dest.get("type") in DEST_TYPES:
+        from security import security_manager
+        secrets = json.loads(security_manager.decrypt_credential(st["dest_secrets_enc"])) if st.get("dest_secrets_enc") else {}
+        crypt_pw = security_manager.decrypt_credential(st["crypt_password_enc"]) if st.get("crypt") and st.get("crypt_password_enc") else None
+        c["rclone_env"], c["remote"] = rclone_env(dest, secrets, crypt_pw)
+        c["dest_type"], c["rclone_config"] = dest["type"], None
+    return c
 NAME_RX = re.compile(r"^argus-(\d{8})-(\d{4})\.archive\.gz$")
 
 
@@ -43,7 +124,7 @@ def cfg() -> dict:
     ex = os.environ.get("BACKUP_EXCLUDE")
     return {
         "mongo_url": os.environ["MONGO_URL"], "db": os.environ["DB_NAME"],
-        "dir": Path(os.environ.get("BACKUP_DIR") or "/var/backups/argus"),
+        "dir": Path(os.environ.get("BACKUP_DIR") or (Path(__file__).resolve().parent.parent / "backups")),
         "remote": (os.environ.get("BACKUP_RCLONE_REMOTE") or "").strip().rstrip("/"),
         "rclone_config": os.environ.get("BACKUP_RCLONE_CONFIG") or None,
         "keep_daily": int(os.environ.get("BACKUP_KEEP_DAILY", "7")),
@@ -70,12 +151,12 @@ def _uri_file(c: dict):
         os.unlink(path)
 
 
-def _run(cmd: list, timeout: int) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+def _run(cmd: list, timeout: int, env: Optional[dict] = None) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env={**os.environ, **(env or {})})
 
 
 def _rclone(c: dict, *args) -> list:
-    cmd = ["rclone", *args]
+    cmd = [tool("rclone") or "rclone", *args]
     if c["rclone_config"]:
         cmd += ["--config", c["rclone_config"]]
     return cmd
@@ -94,7 +175,7 @@ def dump(c: dict, now: datetime) -> Path:
     daily.mkdir(parents=True, exist_ok=True)
     out = daily / f"argus-{now:%Y%m%d-%H%M}.archive.gz"
     with _uri_file(c) as conf:
-        cmd = ["mongodump", conf, f"--db={c['db']}", f"--archive={out}", "--gzip", "--quiet"]
+        cmd = [tool("mongodump") or "mongodump", conf, f"--db={c['db']}", f"--archive={out}", "--gzip", "--quiet"]
         cmd += [f"--excludeCollection={x}" for x in c["exclude"]]
         r = _run(cmd, timeout=4 * 3600)
     if r.returncode != 0:
@@ -124,16 +205,16 @@ def copy_remote(c: dict, files: dict) -> None:
     for sub, f in files.items():
         if not f:
             continue
-        r = _run(_rclone(c, "copyto", str(f), f"{c['remote']}/{sub}/{f.name}"), timeout=6 * 3600)
+        r = _run(_rclone(c, "copyto", str(f), f"{c['remote']}/{sub}/{f.name}"), timeout=6 * 3600, env=c.get("rclone_env"))
         if r.returncode != 0:
             raise RuntimeError(f"rclone copia {sub} fallita: {(r.stderr or r.stdout).strip()[-300:]}")
     for sub, keep in (("daily", c["keep_daily"]), ("weekly", c["keep_weekly"])):
-        r = _run(_rclone(c, "lsf", f"{c['remote']}/{sub}/"), timeout=600)
+        r = _run(_rclone(c, "lsf", f"{c['remote']}/{sub}/"), timeout=600, env=c.get("rclone_env"))
         if r.returncode != 0:
             continue
         names = sorted(n for n in r.stdout.split() if NAME_RX.match(n))
         for old in names[:-keep] if keep > 0 else []:
-            _run(_rclone(c, "deletefile", f"{c['remote']}/{sub}/{old}"), timeout=600)
+            _run(_rclone(c, "deletefile", f"{c['remote']}/{sub}/{old}"), timeout=600, env=c.get("rclone_env"))
 
 
 async def _record(db, doc: dict) -> None:
@@ -152,22 +233,22 @@ async def _telegram(db, text: str) -> None:
 
 
 async def run_backup(db, now: Optional[datetime] = None) -> dict:
-    c = cfg()
+    c = await load_cfg(db)
     now = now or datetime.now(timezone.utc).astimezone()
     t0 = time.monotonic()
     doc = {"kind": "backup", "at": datetime.now(timezone.utc).isoformat(), "ok": False, "excluded": c["exclude"],
            "remote": c["remote"] or None, "remote_ok": None, "warning": None, "error": None}
     try:
-        f = dump(c, now)
+        f = await asyncio.to_thread(dump, c, now)
         weekly = rotate_local(c, f, now)
         doc.update(ok=True, file=f.name, size_bytes=f.stat().st_size, weekly=bool(weekly))
         if not c["remote"]:
-            doc["warning"] = "Copia fuori dal server NON configurata (BACKUP_RCLONE_REMOTE vuoto): il backup e' solo locale"
-        elif not shutil.which("rclone"):
+            doc["warning"] = "Copia fuori dal server NON configurata (Impostazioni > Backup > Destinazione): il backup e' solo locale"
+        elif not tool("rclone"):
             doc.update(remote_ok=False, warning="rclone non installato: copia fuori dal server non eseguita")
         else:
             try:
-                copy_remote(c, {"daily": f, "weekly": weekly})
+                await asyncio.to_thread(copy_remote, c, {"daily": f, "weekly": weekly})
                 doc["remote_ok"] = True
             except Exception as e:  # noqa: BLE001
                 doc.update(remote_ok=False, warning=f"Copia fuori dal server fallita: {e}"[:400])
@@ -192,7 +273,7 @@ def latest_archive(c: dict) -> Optional[Path]:
 
 async def restore_test(db, client, full: bool = False, archive: Optional[Path] = None) -> dict:
     """Ripristina l'ultimo backup in argus_restore_test, confronta i conteggi con produzione, poi lo cancella."""
-    c = cfg()
+    c = await load_cfg(db)
     assert RESTORE_DB != c["db"], "il DB di prova non puo' essere quello di produzione"
     t0 = time.monotonic()
     doc = {"kind": "restore_test", "at": datetime.now(timezone.utc).isoformat(), "ok": False, "error": None}
@@ -204,10 +285,10 @@ async def restore_test(db, client, full: bool = False, archive: Optional[Path] =
         doc["file"] = archive.name
         await client.drop_database(RESTORE_DB)
         with _uri_file(c) as conf:
-            cmd = ["mongorestore", conf, f"--archive={archive}", "--gzip", "--quiet",
+            cmd = [tool("mongorestore") or "mongorestore", conf, f"--archive={archive}", "--gzip", "--quiet",
                    f"--nsFrom={c['db']}.*", f"--nsTo={RESTORE_DB}.*"]
             cmd += [f"--nsInclude={c['db']}.*"] if full else [f"--nsInclude={c['db']}.{x}" for x in MAIN_COLLECTIONS]
-            r = _run(cmd, timeout=6 * 3600)
+            r = await asyncio.to_thread(_run, cmd, 6 * 3600)
         if r.returncode != 0:
             raise RuntimeError("mongorestore fallito: " + _mask((r.stderr or r.stdout).strip()[-400:], c))
         rows, problems = [], []
@@ -234,14 +315,16 @@ async def restore_test(db, client, full: bool = False, archive: Optional[Path] =
 
 async def status(db) -> dict:
     """Per Stato sistema: ultimi esiti, eta' dell'ultimo backup riuscito, destinazione configurata si'/no."""
-    c = cfg()
+    c = await load_cfg(db)
     runs = await db.backup_runs.find({}, {"_id": 0}).sort("at", -1).to_list(15)
     last_ok = await db.backup_runs.find_one({"kind": "backup", "ok": True}, {"_id": 0}, sort=[("at", -1)])
     last_rt = await db.backup_runs.find_one({"kind": "restore_test"}, {"_id": 0, "rows": 0}, sort=[("at", -1)])
     age_h = None
     if last_ok:
         age_h = round((datetime.now(timezone.utc) - datetime.fromisoformat(last_ok["at"])).total_seconds() / 3600, 1)
-    return {"remote_configured": bool(c["remote"]), "remote": c["remote"] or None, "dir": str(c["dir"]),
+    running = await db.retention_runs.find_one({"_id": "backup_running"}, {"_id": 0})
+    return {"remote_configured": bool(c["remote"]), "remote": (c["dest_type"] or c["remote"] or None), "dir": str(c["dir"]),
+            "enabled": c["enabled"], "time": c["time"], "running": running,
             "keep_daily": c["keep_daily"], "keep_weekly": c["keep_weekly"], "excluded": c["exclude"],
             "last_ok": last_ok, "last_ok_age_h": age_h, "stale": age_h is None or age_h > 26,
             "last_restore_test": last_rt, "runs": runs}
@@ -259,8 +342,66 @@ async def freshness_loop(db) -> None:
                 if st["stale"] and not await db.retention_runs.find_one({"_id": key}):
                     await db.retention_runs.insert_one({"_id": key, "at": datetime.now(timezone.utc)})
                     when = f"{st['last_ok_age_h']:.0f} ore fa" if st["last_ok_age_h"] is not None else "mai"
-                    await _telegram(db, f"⚠️ <b>Backup ARGUS non eseguito</b>\nUltimo backup riuscito: {when}. "
-                                        "Controllare il timer argus-backup sul server.")
+                    why = "Backup disattivato in Impostazioni > Backup." if not st["enabled"] else "Controllare Impostazioni > Backup."
+                    await _telegram(db, f"⚠️ <b>Backup ARGUS non eseguito</b>\nUltimo backup riuscito: {when}. {why}")
         except Exception:  # noqa: BLE001
             pass
         await asyncio.sleep(900)
+
+
+RUN_LOCK_H = 8
+
+
+async def acquire_run(db, kind: str) -> bool:
+    """Un solo backup/ripristino alla volta su tutti i worker (lock MongoDB, scade dopo RUN_LOCK_H ore)."""
+    now = datetime.now(timezone.utc)
+    from datetime import timedelta
+    try:
+        await db.retention_runs.delete_one({"_id": "backup_running", "at": {"$lt": now - timedelta(hours=RUN_LOCK_H)}})
+        await db.retention_runs.insert_one({"_id": "backup_running", "kind": kind, "at": now})
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def release_run(db) -> None:
+    await db.retention_runs.delete_one({"_id": "backup_running"})
+
+
+async def run_locked(db, kind: str, client=None) -> Optional[dict]:
+    if not await acquire_run(db, kind):
+        return None
+    return await run_acquired(db, kind, client)
+
+
+async def run_acquired(db, kind: str, client=None) -> dict:
+    """Esegue con il lock gia' preso (dal pulsante della pagina) e lo rilascia alla fine."""
+    try:
+        return await (run_backup(db) if kind == "backup" else restore_test(db, client))
+    finally:
+        await release_run(db)
+
+
+def due_today(local: datetime, hhmm: str) -> bool:
+    h, m = (int(x) for x in (hhmm or "02:30").split(":"))
+    return (local.hour, local.minute) >= (h, m)
+
+
+async def scheduler_loop(db) -> None:
+    """Leader: backup giornaliero all'orario della pagina (ora italiana), una volta al giorno (chiave atomica)."""
+    from zoneinfo import ZoneInfo
+    while True:
+        try:
+            c = await load_cfg(db)
+            local = datetime.now(ZoneInfo("Europe/Rome"))
+            if c["enabled"] and due_today(local, c["time"]):
+                key = "backup_day:" + local.date().isoformat()
+                try:
+                    await db.retention_runs.insert_one({"_id": key, "at": datetime.now(timezone.utc)})
+                except Exception:  # noqa: BLE001
+                    key = None  # gia' fatto (o in corso) oggi
+                if key:
+                    await run_locked(db, "backup")
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(60)

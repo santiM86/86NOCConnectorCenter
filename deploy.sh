@@ -66,6 +66,8 @@ echo "Installing backend dependencies..."
 cd backend
 # Use the existing virtual environment pip
 venv/bin/pip install -r requirements.txt
+# BLOCCO 0-bis: mongodump/rclone in backend/bin (checksum ufficiali, senza sudo, mai fatale)
+bash scripts/install_tools.sh || echo "strumenti backup non installati (non blocca il deploy)"
 cd ..
 
 # 4. Build Frontend

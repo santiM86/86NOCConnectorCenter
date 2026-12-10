@@ -4,6 +4,8 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowClockwise, Database } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { SystemHealthBox } from "@/components/SystemHealthBox";
+import { SystemChecksBox } from "@/components/SystemChecksBox";
+import { useAuth } from "@/App";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/admin/system`;
 const fmt = (v) => (v ? new Date(v).toLocaleString("it-IT") : "—");
@@ -27,6 +29,7 @@ const RunLine = ({ r, i }) => (
 
 export default function SystemStatusPage() {
   const navigate = useNavigate();
+  const { user } = useAuth() || {};
   const [st, setSt] = useState(null);
   const load = useCallback(() => {
     axios.get(`${API}/backup`).then((r) => setSt(r.data)).catch(() => setSt({ error: true }));
@@ -47,8 +50,8 @@ export default function SystemStatusPage() {
       <SystemHealthBox />
       <div className="noc-panel p-4" data-testid="backup-panel">
         <div className="font-semibold text-xs text-[var(--text-primary)] mb-2 flex items-center gap-1"><Database size={13} /> Backup MongoDB</div>
-        {st.stale && <div className="text-red-300 text-xs mb-2" data-testid="backup-stale">Nessun backup riuscito nelle ultime 26 ore: controllare il timer argus-backup sul server.</div>}
-        {!st.remote_configured && <div className="text-orange-300 text-xs mb-2" data-testid="backup-no-remote">Copia fuori dal server non configurata (BACKUP_RCLONE_REMOTE): i backup sono solo sul server.</div>}
+        {st.stale && <div className="text-red-300 text-xs mb-2" data-testid="backup-stale">Nessun backup riuscito nelle ultime 26 ore: controllare Impostazioni › Backup.</div>}
+        {!st.remote_configured && <div className="text-orange-300 text-xs mb-2" data-testid="backup-no-remote">Copia fuori dal server non configurata (Impostazioni › Backup): i backup sono solo sul server.</div>}
         <Row label="Ultimo backup riuscito" tid="backup-last-ok">{lo ? `${fmt(lo.at)} · ${size(lo.size_bytes)} · ${lo.duration_s} s (${st.last_ok_age_h} h fa)` : "mai"}</Row>
         <Row label="Copia esterna" tid="backup-remote">{st.remote || "non configurata"}{lo && lo.remote_ok === false ? " · ultima copia fallita" : ""}</Row>
         <Row label="Rotazione" tid="backup-rotation">{st.keep_daily} giornalieri + {st.keep_weekly} settimanali · {st.dir}</Row>
@@ -57,7 +60,9 @@ export default function SystemStatusPage() {
         <div className="mt-3 text-[11px] text-[var(--text-muted)]">Ultimi esiti</div>
         {(st.runs || []).map((r, i) => <RunLine key={`${r.at}-${i}`} r={r} i={i} />)}
         {!st.runs?.length && <div className="text-[11px] text-[var(--text-muted)]" data-testid="backup-no-runs">Nessun backup registrato.</div>}
+        <Button size="sm" variant="outline" className="h-7 mt-3" onClick={() => navigate("/settings/backup")} data-testid="open-backup-settings">Impostazioni backup</Button>
       </div>
+      <SystemChecksBox isSuper={user?.role === "superadmin"} />
     </div>
   );
 }

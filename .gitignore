@@ -111,3 +111,7 @@ frontend/node_modules/.cache/default-development/0.pack
 
 # Claude Code (impostazioni personali)
 .claude/settings.local.json
+backend/bin/mongodump
+backend/bin/mongorestore
+backend/bin/rclone
+backups/

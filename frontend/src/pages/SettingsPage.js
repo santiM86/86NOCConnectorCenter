@@ -223,7 +223,7 @@ export default function SettingsPage() {
               <div>
                 <p className="text-[var(--text-primary)] text-xs font-medium">Stato sistema</p>
                 <p className="text-[var(--text-muted)] text-[10px] mt-0.5">
-                  Backup MongoDB notturno: ultimo esito, copia fuori dal server, prova di ripristino.
+                  Backup, controllo esterno, verifiche e conservazione dati. La configurazione dei backup è in Impostazioni › Backup.
                 </p>
               </div>
               <Button size="sm" variant="outline"
