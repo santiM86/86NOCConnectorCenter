@@ -1,9 +1,10 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Shodan provider: lookup senza key, risky_ports, alert nuove porte/servizi rischiosi (mock HTTP). cd /app/backend && set -a && . ./.env && set +a && python tests/test_shodan_iter157.py"""
 import asyncio
 import sys
 import uuid
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 from services import osint_service as osint  # noqa: E402
 from services import osint_poller as poller  # noqa: E402

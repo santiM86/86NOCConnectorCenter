@@ -8,7 +8,6 @@ Endpoints (admin-only):
   POST /api/admin/security/check-password    (test strength + HIBP)
   GET  /api/admin/audit/recent               (audit dashboard data)
 """
-from __future__ import annotations
 
 import logging
 import os

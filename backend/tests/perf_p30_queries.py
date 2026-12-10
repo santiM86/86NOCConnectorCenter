@@ -40,8 +40,8 @@ async def main():
         ("vital_watchdog", lambda: ae.run_vital_watchdog(db, cfg)),
         ("backbone_watchdog", lambda: ae.run_backbone_watchdog(db, cfg)),
         ("check_all_agents", lambda: ConnectorWatchdog(db).check_all_agents()),
-        ("devices(all)", lambda: dv.get_devices(client_id=None, current_user=A)),
-        ("devices(client)", lambda: dv.get_devices(client_id="perf-7", current_user=A)),
+        ("devices(all)", lambda: dv.get_devices(__import__('starlette.responses', fromlist=['Response']).Response(), client_id=None, page=1, size=500, q=None, status=None, device_type=None, vital=None, current_user=A)),
+        ("devices(client)", lambda: dv.get_devices(__import__('starlette.responses', fromlist=['Response']).Response(), client_id="perf-7", page=1, size=500, q=None, status=None, device_type=None, vital=None, current_user=A)),
         ("alerts(500)", lambda: al.get_alerts(status="active", limit=500, current_user=A)),
     ]
     for name, fn in jobs:

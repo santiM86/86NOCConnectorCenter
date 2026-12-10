@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 ITER 120 — RE-VERIFICA indipendente del fix override liveness in
 GET /api/devices (bug P0 ricorrente: device verdi durante blackout e
@@ -32,13 +33,13 @@ import requests
 from dotenv import dotenv_values
 from pymongo import MongoClient
 
-frontend_env = dotenv_values("/app/frontend/.env")
+frontend_env = dotenv_values(f"{_ROOT}/frontend/.env")
 base_url = os.environ.get("REACT_APP_BACKEND_URL") or frontend_env.get("REACT_APP_BACKEND_URL")
 if not base_url:
     raise RuntimeError("REACT_APP_BACKEND_URL missing")
 BASE_URL = base_url.rstrip("/")
 
-backend_env = dotenv_values("/app/backend/.env")
+backend_env = dotenv_values(f"{_ROOT}/backend/.env")
 MONGO_URL = os.environ.get("MONGO_URL") or backend_env.get("MONGO_URL")
 DB_NAME = os.environ.get("DB_NAME") or backend_env.get("DB_NAME")
 
@@ -153,7 +154,7 @@ def seeded(db):
 
 @pytest.fixture(scope="module")
 def token():
-    content = Path("/app/memory/test_credentials.md").read_text(encoding="utf-8")
+    content = Path(f"{_ROOT}/memory/test_credentials.md").read_text(encoding="utf-8")
     email = re.search(r"Email:\s*`([^`]+)`", content).group(1)
     password = re.search(r"Password:\s*`([^`]+)`", content).group(1)
     secret = re.search(r"`([A-Z2-7]{26,})`", content).group(1)

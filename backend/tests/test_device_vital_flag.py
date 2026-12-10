@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """v2026-02-28: test della logica vital/non-vital nell'alert_filter.
 
 Verifica che `is_device_silenced` rispetti la matrice:
@@ -19,7 +20,7 @@ os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 os.environ.setdefault("DB_NAME", "test_database")
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 
 from alert_filter import is_device_silenced, invalidate_silence_cache  # noqa: E402
 import alert_filter as af_mod  # noqa: E402

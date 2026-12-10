@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 # Iter166: 'Cerca utente' (/api/datto/user-search) + 'Collega MAC virtuali' (datto_mac_links)
 import os, asyncio, pytest, requests, pyotp
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 
-load_dotenv('/app/backend/.env')
-load_dotenv('/app/frontend/.env')
+load_dotenv(f"{_ROOT}/backend/.env")
+load_dotenv(f"{_ROOT}/frontend/.env")
 BASE_URL = os.environ['REACT_APP_BACKEND_URL'].rstrip('/')
 CID = 'da3d6e40-b3e5-4d46-9787-dde328a3aa36'
 SW_IP = '10.10.1.2'
@@ -156,7 +157,7 @@ def test_device_info_creates_link_then_mac_only(H):
 
 def test_datto_users_for_linked_mac():
     import sys
-    sys.path.insert(0, '/app/backend')
+    sys.path.insert(0, f"{_ROOT}/backend")
     from routes.datto_rmm import datto_users_for
     async def go(db):
         import database

@@ -1,9 +1,10 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P0.3 notify_alert_telegram rispetta l'override del cliente. Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_telegram_client_override_p03.py"""
 import asyncio
 import sys
 import uuid
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 import alert_engine as ae  # noqa: E402
 import telegram_notifier  # noqa: E402

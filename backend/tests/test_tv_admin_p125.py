@@ -1,7 +1,8 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.25 piccole correzioni: superadmin gestisce le chiavi TV. Esegui: cd /app/backend && python tests/test_tv_admin_p125.py"""
 import sys
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from fastapi import HTTPException  # noqa: E402
 from routes.tv_dashboard import _admin  # noqa: E402
 

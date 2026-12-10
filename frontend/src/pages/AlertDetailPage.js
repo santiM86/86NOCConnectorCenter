@@ -7,6 +7,36 @@ import { ArrowLeft, Clock, HardDrive, MapPin, User, CheckCircle, Warning, Bell, 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
+const AlertNotes = ({ alert, onSaved }) => {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    setBusy(true);
+    try {
+      const { data } = await axios.post(`${process.env.REACT_APP_BACKEND_URL}/api/alerts/${alert.id}/notes`, { text });
+      onSaved(data.notes); setText(""); toast.success("Nota aggiunta");
+    } catch (e) { toast.error(e.response?.data?.detail || "Nota non salvata"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="noc-panel p-5" data-testid="alert-notes-panel">
+      <h3 className="text-[var(--text-muted)] text-[10px] font-medium uppercase tracking-widest mb-3">Note dei tecnici</h3>
+      <div className="space-y-2 mb-3">
+        {(alert.notes || []).length === 0 && <div className="text-xs text-[var(--text-muted)]" data-testid="alert-notes-empty">Nessuna nota.</div>}
+        {(alert.notes || []).map((n) => (
+          <div key={n.id} className="text-xs" data-testid={`alert-note-${n.id}`}>
+            <div className="text-[var(--text-muted)] text-[10px]">{n.by} · {new Date(n.at).toLocaleString("it-IT")}{n.via === "telegram" ? " · da Telegram" : ""}</div>
+            <div className="text-[var(--text-primary)] whitespace-pre-wrap">{n.text}</div>
+          </div>
+        ))}
+      </div>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} rows={2} placeholder="Cosa hai fatto / cosa hai visto"
+        className="w-full text-xs bg-[var(--bg-panel)] border border-[var(--bg-border)] rounded p-2 text-[var(--text-primary)]" data-testid="alert-note-input" />
+      <Button size="sm" className="h-7 text-xs mt-2" disabled={busy || !text.trim()} onClick={add} data-testid="alert-note-add">Aggiungi nota</Button>
+    </div>
+  );
+};
+
 export default function AlertDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -133,19 +163,7 @@ export default function AlertDetailPage() {
             </div>
           </div>
 
-          {(alert.notes || []).length > 0 && (
-            <div className="noc-panel p-5" data-testid="alert-notes-panel">
-              <h3 className="text-[var(--text-muted)] text-[10px] font-medium uppercase tracking-widest mb-3">Note dei tecnici</h3>
-              <div className="space-y-2">
-                {alert.notes.map((n) => (
-                  <div key={n.id} className="text-xs" data-testid={`alert-note-${n.id}`}>
-                    <div className="text-[var(--text-muted)] text-[10px]">{n.by} · {new Date(n.at).toLocaleString("it-IT")}{n.via === "telegram" ? " · da Telegram" : ""}</div>
-                    <div className="text-[var(--text-primary)] whitespace-pre-wrap">{n.text}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <AlertNotes alert={alert} onSaved={(notes) => setAlert({ ...alert, notes })} />
 
           <div className="noc-panel p-5">
             <h3 className="text-[var(--text-muted)] text-[10px] font-medium uppercase tracking-widest mb-2">Fonte</h3>

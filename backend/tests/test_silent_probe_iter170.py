@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Controllo silenzioso del vecchio IP: mai avvisi offline durante la verifica. Esegui: cd /app/backend && python tests/test_silent_probe_iter170.py"""
 import asyncio
 import sys
 import uuid
 from datetime import datetime, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 import ip_interfaces  # noqa: E402
 from database import db  # noqa: E402
 

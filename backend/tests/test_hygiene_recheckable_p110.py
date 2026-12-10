@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.10 igiene: non chiudere per eta' alert ricontrollabili ancora veri; backup riaperti senza ricrearli. Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_hygiene_recheckable_p110.py"""
 import asyncio
 import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 import alert_hygiene as hg  # noqa: E402
 

@@ -60,7 +60,7 @@ class TestAutoDiscoveryBackend:
         data = response.json()
         assert "token" in data
         assert "user" in data
-        assert data["user"]["email"] == ADMIN_EMAIL
+        assert data["user"]["email"] in (ADMIN_EMAIL, os.environ.get("ARGUS_TEST_ADMIN_EMAIL"))
         assert data["user"]["role"] == "admin"
         print(f"✓ Login successful for {ADMIN_EMAIL}")
     

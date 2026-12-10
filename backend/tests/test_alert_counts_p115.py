@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.15 conteggi alert senza tetto (1000/10000): endpoint count, Panoramica, TV.
 Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_alert_counts_p115.py"""
 import asyncio
 import sys
 from datetime import datetime, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 CID, N = "test-p115", 10050

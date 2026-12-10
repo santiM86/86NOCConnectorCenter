@@ -250,6 +250,31 @@ async def count_alerts(client_id: Optional[str] = None, status: Optional[str] = 
     return {"total": t.pop("total"), "by_severity": t}
 
 
+@router.post("/alerts/{alert_id}/notes")
+async def add_alert_note(alert_id: str, body: dict, current_user: dict = Depends(get_current_user)):
+    """Nota del tecnico dal dettaglio alert: stessa raccolta delle note Telegram (alerts.notes), con audit."""
+    if current_user.get("role") in ("viewer", "readonly", "customer"):
+        raise HTTPException(status_code=403, detail="Permessi insufficienti")
+    text = str((body or {}).get("text") or "").strip()
+    if not text or len(text) > 2000:
+        raise HTTPException(status_code=400, detail="Scrivi una nota (massimo 2000 caratteri)")
+    if not await db.alerts.find_one({"id": alert_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Alert non trovato")
+    import telegram_threads as _tt
+    card = await _tt.find_thread(db, alert_id)
+    try:
+        await _tt.add_note(db, card, [alert_id], current_user, text, via="argus")
+    except Exception as e:  # noqa: BLE001 - la nota resta salvata anche se Telegram non risponde
+        logging.getLogger(__name__).debug("telegram note edit failed: %s", e)
+        if card is None:
+            raise
+    await audit_logger.log(AuditAction.UPDATE_ALERT, user_id=current_user["id"], user_email=current_user.get("email") or "",
+                           resource_type="alert", resource_id=alert_id,
+                           details={"via": "argus", "action": "note", "chars": len(text)})
+    doc = await db.alerts.find_one({"id": alert_id}, {"_id": 0, "notes": 1})
+    return {"notes": doc.get("notes") or []}
+
+
 @router.get("/alerts/{alert_id}", response_model=AlertResponse)
 async def get_alert(alert_id: str, current_user: dict = Depends(get_current_user)):
     alert = await db.alerts.find_one({"id": alert_id}, {"_id": 0})

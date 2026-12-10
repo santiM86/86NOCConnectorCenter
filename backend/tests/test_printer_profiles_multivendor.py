@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """v2026-02-28: test dei 6 nuovi profili stampanti multi-vendor.
 
 Verifica:
@@ -20,7 +21,7 @@ os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 os.environ.setdefault("DB_NAME", "test_database")
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 
 from device_profiles import PROFILES, SEED_VERSION, fingerprint, get_profile  # noqa: E402
 

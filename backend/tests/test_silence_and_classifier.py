@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Tests for device silence toggle + auto-classify endpoint + device_classifier module.
 
@@ -19,7 +20,7 @@ ADMIN_EMAIL = "admin@86bit.it"
 ADMIN_PASSWORD = "password"
 
 # Make backend importable for isolated unit tests
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 
 
 # ---------- fixtures ----------

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iter126 — auth hardening playbook checks: cookies, CORS, brute-force lockout, hash format."""
 import os
 import re
@@ -8,9 +9,9 @@ import pytest
 import requests
 from dotenv import dotenv_values
 
-fe = dotenv_values("/app/frontend/.env")
+fe = dotenv_values(f"{_ROOT}/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or fe["REACT_APP_BACKEND_URL"]).rstrip("/")
-txt = Path("/app/memory/test_credentials.md").read_text()
+txt = Path(f"{_ROOT}/memory/test_credentials.md").read_text()
 EMAIL = re.search(r'(?im)^\s*-\s*Email:\s*`([^`]+)`', txt).group(1)
 PWD = re.search(r'(?im)^\s*-\s*Password:\s*`([^`]+)`', txt).group(1)
 
@@ -20,7 +21,7 @@ def test_password_hash_algorithm_documented():
     import asyncio
 
     from motor.motor_asyncio import AsyncIOMotorClient
-    env = dotenv_values("/app/backend/.env")
+    env = dotenv_values(f"{_ROOT}/backend/.env")
 
     async def get():
         c = AsyncIOMotorClient(env["MONGO_URL"])

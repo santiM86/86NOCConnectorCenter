@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """End-to-end seed test: create a fake vital offline device + poll status,
 run alert-engine, verify alert is created, then clean up."""
 import asyncio
@@ -57,7 +58,7 @@ async def main():
 
         # Run alert engine
         import sys
-        sys.path.insert(0, "/app/backend")
+        sys.path.insert(0, f"{_ROOT}/backend")
         import alert_engine as ae
         engine = ae.AlertEngine(db)
         result = await engine.run_once()

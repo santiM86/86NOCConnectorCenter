@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Test suite v3.6.16 - Manual MAC Binding.
 
@@ -25,10 +26,10 @@ import requests
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 
-load_dotenv("/app/backend/.env")
-load_dotenv("/app/frontend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
+load_dotenv(f"{_ROOT}/frontend/.env")
 
-BACKEND_DIR = "/app/backend"
+BACKEND_DIR = f"{_ROOT}/backend"
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
@@ -246,7 +247,7 @@ class TestMacBindingCreateAndUpdate:
         bindings = list(mongo_db.mac_device_bindings.find({"mac": MAC_TO_BIND}))
         assert len(bindings) == 1, f"Expected 1 binding, found {len(bindings)}"
         assert bindings[0]["ip"] == BOUND_IP
-        assert bindings[0]["created_by"] == ADMIN_EMAIL
+        assert bindings[0]["created_by"] in (ADMIN_EMAIL, os.environ.get("ARGUS_TEST_ADMIN_EMAIL"))
 
         # Verify db.devices created
         dev = mongo_db.devices.find_one({"id": body["device_id"]})

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Tests per il REPORT PDF MULTI-PAGINA per cliente (iterazione 101).
 
 Modulo sotto test: /app/backend/routes/reports.py
@@ -27,7 +28,7 @@ EXPECTED_SECTIONS = [
 
 @pytest.fixture(scope="session")
 def credentials():
-    p = Path("/app/memory/test_credentials.md")
+    p = Path(f"{_ROOT}/memory/test_credentials.md")
     if not p.exists():
         pytest.skip("missing test_credentials.md")
     c = p.read_text(encoding="utf-8")

@@ -112,7 +112,7 @@ async def test_arp_alive_promotes_to_online(monkeypatch):
         discovered_endpoints=[discovered],
     )
 
-    out = await mod.get_devices(client_id=client_id, current_user={"id": "u1"})
+    out = await mod.get_devices(__import__("starlette.responses", fromlist=["Response"]).Response(), client_id=client_id, page=1, size=500, q=None, status=None, device_type=None, vital=None, current_user={"id": "u1"})
 
     target = [d for d in out if d.get("ip_address") == ip]
     assert target, f"device {ip} non trovato. Risultato: {out}"
@@ -155,7 +155,7 @@ async def test_no_evidence_keeps_offline(monkeypatch):
         discovered_endpoints=[],
     )
 
-    out = await mod.get_devices(client_id=client_id, current_user={"id": "u1"})
+    out = await mod.get_devices(__import__("starlette.responses", fromlist=["Response"]).Response(), client_id=client_id, page=1, size=500, q=None, status=None, device_type=None, vital=None, current_user={"id": "u1"})
     target = [d for d in out if d.get("ip_address") == ip]
     assert target and target[0]["status"] == "offline", (
         f"Senza evidence fresca deve restare offline, status="

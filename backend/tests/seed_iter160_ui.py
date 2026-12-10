@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Seed shared-MAC devices for iter160 UI test on client da3d6e40-b3e5-4d46-9787-dde328a3aa36.
 Usage: python seed_or_cleanup.py seed | python seed_or_cleanup.py clean
 """
@@ -5,7 +6,7 @@ import asyncio
 import os
 import sys
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa
 
 CID = "da3d6e40-b3e5-4d46-9787-dde328a3aa36"

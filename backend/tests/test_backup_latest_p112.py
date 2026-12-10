@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.12 backup: solo l'ultimo esito per job; job eliminati/disattivati non contano.
 Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_backup_latest_p112.py"""
 import asyncio
 import sys
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 VMC, TEN = "p112-cust.example", "p112-tenant"

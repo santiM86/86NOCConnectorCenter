@@ -4,6 +4,7 @@ Tests for /api/tv/dashboard endpoint - Full-screen NOC monitoring view
 """
 import pytest
 import requests
+import argus_test_auth  # chiave TV dei test (tests/_support)
 import os
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
@@ -11,15 +12,16 @@ BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 class TestTvDashboardAPI:
     """TV Dashboard endpoint tests - NO AUTH REQUIRED"""
     
-    def test_tv_dashboard_no_auth_required(self):
-        """GET /api/tv/dashboard should work WITHOUT authentication"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+    def test_tv_dashboard_requires_key(self):
+        """Dal P0.5 la TV vuole una chiave schermo: senza chiave 401, con chiave 200"""
+        assert requests.get(f"{BASE_URL}/api/tv/dashboard").status_code == 401
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200, f"Expected 200, got {response.status_code}"
         print("PASS: TV Dashboard accessible without authentication")
     
     def test_tv_dashboard_response_structure(self):
         """Response should contain timestamp, global_stats, clients, alerts, low_toner"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         
         data = response.json()
@@ -35,7 +37,7 @@ class TestTvDashboardAPI:
     
     def test_global_stats_structure(self):
         """global_stats should contain all required fields"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         
         g = response.json()["global_stats"]
@@ -69,7 +71,7 @@ class TestTvDashboardAPI:
     
     def test_clients_array_structure(self):
         """clients array should contain client summaries with health_pct, online, offline, etc."""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         
         clients = response.json()["clients"]
@@ -102,7 +104,7 @@ class TestTvDashboardAPI:
     
     def test_alerts_array_structure(self):
         """alerts array should contain top 20 active alerts sorted by severity"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         
         alerts = response.json()["alerts"]
@@ -130,7 +132,7 @@ class TestTvDashboardAPI:
     
     def test_low_toner_array_structure(self):
         """low_toner array should contain printers with supplies <= 15%"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         
         low_toner = response.json()["low_toner"]
@@ -159,7 +161,7 @@ class TestTvDashboardAPI:
     
     def test_timestamp_format(self):
         """timestamp should be ISO format"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         
         timestamp = response.json()["timestamp"]
@@ -179,7 +181,7 @@ class TestTvDashboardAPI:
     
     def test_data_consistency(self):
         """Verify data consistency between global_stats and clients"""
-        response = requests.get(f"{BASE_URL}/api/tv/dashboard")
+        response = requests.get(f"{BASE_URL}/api/tv/dashboard", headers=argus_test_auth.tv_headers())
         assert response.status_code == 200
         
         data = response.json()

@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 # Datto user on switch port map (iter 164): GET /api/devices/{ip}/switch-ports datto_user enrichment
 import os
 import asyncio
@@ -7,8 +8,8 @@ import requests
 from dotenv import load_dotenv
 from motor.motor_asyncio import AsyncIOMotorClient
 
-load_dotenv("/app/backend/.env")
-load_dotenv("/app/frontend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
+load_dotenv(f"{_ROOT}/frontend/.env")
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
 CID = "da3d6e40-b3e5-4d46-9787-dde328a3aa36"
 SW = "10.250.250.1"

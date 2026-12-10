@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.9 leader lock: con due istanze solo il leader avvia i loop. Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_leader_lock_p19.py"""
 import asyncio
 import sys
 import time
 import uuid
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 import leader_lock  # noqa: E402
 

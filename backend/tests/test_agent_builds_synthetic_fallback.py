@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iteration 81 — Tests for the 3 combined fixes:
 
 1. install-noc-agent.ps1: param Source default '' + auto-detect block that
@@ -34,7 +35,7 @@ CACHE_DIR = os.environ.get("AGENT_BUILDS_CACHE_DIR", "/tmp/agent-builds-cache")
 ADMIN_EMAIL = "info@86bit.it"
 ADMIN_PASSWORD = "Ariel17051986@!@86"
 
-PS1_PATH = "/app/noc-agent/build/install-noc-agent.ps1"
+PS1_PATH = f"{_ROOT}/noc-agent/build/install-noc-agent.ps1"
 
 _KNOWN_ASSET_NAMES = {
     "nocagent.exe", "nocwatchdog.exe", "nocinstall.exe", "nocagent-ui.exe",
@@ -261,7 +262,7 @@ class TestSyntheticFallback:
     def _patch_env(fake: bool):
         """Add/remove AGENT_GITHUB_TOKEN=fake to /app/backend/.env and
         restart the backend. Returns when service is responsive again."""
-        env_path = "/app/backend/.env"
+        env_path = f"{_ROOT}/backend/.env"
         with open(env_path, "r", encoding="utf-8") as f:
             lines = [ln for ln in f.read().splitlines()
                      if not ln.startswith("AGENT_GITHUB_TOKEN=")]

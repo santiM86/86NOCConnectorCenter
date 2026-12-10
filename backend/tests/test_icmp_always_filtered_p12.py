@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.2 — opzione dispositivo "ICMP sempre filtrato": il ping fallito non conta come segnale negativo.
 Test puri. Esegui: cd /app/backend && python -m pytest -v tests/test_icmp_always_filtered_p12.py
 """
 import sys
 from datetime import datetime, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from correlation_engine import gather_signals, verdict_generic, verdict_server  # noqa: E402
 
 CID, MAC, IP = "cli-x", "00:15:5D:AA:BB:02", "10.0.0.9"

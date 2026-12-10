@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iteration 103 — Auth security hardening regression tests.
 
 Covers:
@@ -19,16 +20,17 @@ import requests
 from dotenv import dotenv_values
 from pymongo import MongoClient
 
-frontend_env = dotenv_values("/app/frontend/.env")
+frontend_env = dotenv_values(f"{_ROOT}/frontend/.env")
 base_url = os.environ.get("REACT_APP_BACKEND_URL") or frontend_env.get("REACT_APP_BACKEND_URL")
 if not base_url:
     raise RuntimeError("REACT_APP_BACKEND_URL missing")
 BASE_URL = base_url.rstrip("/")
 
-ADMIN_EMAIL = "info@86bit.it"
-ADMIN_PASSWORD = "Ariel17051986@!@86"
+import argus_test_auth  # admin di prova "modificabile" (questo test ne cambia la 2FA)
+ADMIN_EMAIL = argus_test_auth.mutable_admin_email() or "info@86bit.it"
+ADMIN_PASSWORD = os.environ.get("ARGUS_TEST_ADMIN_PASSWORD") or "Ariel17051986@!@86"
 
-backend_env = dotenv_values("/app/backend/.env")
+backend_env = dotenv_values(f"{_ROOT}/backend/.env")
 
 
 @pytest.fixture(scope="module")

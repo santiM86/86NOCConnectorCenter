@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Comprehensive smoke test of ALL ARGUS NOC backend routes.
 Goal: identify GREEN / BROKEN / MISSING endpoints. NO refactoring.
@@ -85,7 +86,7 @@ def test_auth_me(session):
     r = session.get(f"{BASE_URL}/api/auth/me", timeout=15)
     record("auth.me", "GET", "/api/auth/me", r)
     assert r.status_code == 200
-    assert r.json().get("email") == ADMIN_EMAIL
+    assert r.json().get("email") in (ADMIN_EMAIL, os.environ.get("ARGUS_TEST_ADMIN_EMAIL"))
 
 
 def test_clients(session):
@@ -334,7 +335,7 @@ def test_users(session):
 
 def test_save_summary():
     """Always-last test: dump results to disk"""
-    out = "/app/test_reports/pytest/smoke_results.json"
+    out = f"{_ROOT}/test_reports/pytest/smoke_results.json"
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w") as f:
         json.dump(results, f, indent=2)

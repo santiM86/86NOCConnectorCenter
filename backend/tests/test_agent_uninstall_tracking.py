@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iteration 82 — Tests for the remote-uninstall tracking flow.
 
 Covers (from review_request):
@@ -36,7 +37,7 @@ ADMIN_PASS = "Ariel17051986@!@86"
 MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.environ.get("DB_NAME", "test_database")
 
-PS1_PATH = "/app/noc-agent/build/install-noc-agent.ps1"
+PS1_PATH = f"{_ROOT}/noc-agent/build/install-noc-agent.ps1"
 
 
 # ---------- Fixtures --------------------------------------------------------

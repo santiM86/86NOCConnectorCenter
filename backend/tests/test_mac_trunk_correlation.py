@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 Test suite for v3.6.15 MAC Cross-Correlation per trunk switch-to-switch.
 
@@ -24,10 +25,10 @@ import requests
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 
-load_dotenv("/app/backend/.env")
-load_dotenv("/app/frontend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
+load_dotenv(f"{_ROOT}/frontend/.env")
 
-BACKEND_DIR = "/app/backend"
+BACKEND_DIR = f"{_ROOT}/backend"
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 

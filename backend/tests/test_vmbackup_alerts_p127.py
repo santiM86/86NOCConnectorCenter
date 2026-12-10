@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.27 alert backup VM con chiave stabile (cliente, host, nome VM) + storage ultimo record/storico giornaliero.
 Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_vmbackup_alerts_p127.py"""
 import asyncio
 import sys
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 CUST, CID = "p127-cust.example", "test-p127"

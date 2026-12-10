@@ -1,9 +1,10 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iter128 security probe: pre-2FA login returns refresh_token — can it be exchanged
 for a fully-privileged token, bypassing the 2FA challenge?"""
 import requests
 from dotenv import dotenv_values
 
-BASE = dotenv_values("/app/frontend/.env")["REACT_APP_BACKEND_URL"].rstrip("/")
+BASE = dotenv_values(f"{_ROOT}/frontend/.env")["REACT_APP_BACKEND_URL"].rstrip("/")
 s = requests.Session()
 r = s.post(f"{BASE}/api/auth/login", json={"email": "info@86bit.it", "password": "Ariel17051986@!@86"}, timeout=30)
 d = r.json()

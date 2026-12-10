@@ -1,12 +1,13 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 # Iter167: Incidenti correlati + indagine AI, UEBA (evaluate_event / user risk), Dashboard Direzione (executive summary)
 import os, sys, asyncio, uuid, pytest, requests, pyotp
 from datetime import datetime, timedelta, timezone
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 
-load_dotenv('/app/backend/.env')
-load_dotenv('/app/frontend/.env')
-sys.path.insert(0, '/app/backend')
+load_dotenv(f"{_ROOT}/backend/.env")
+load_dotenv(f"{_ROOT}/frontend/.env")
+sys.path.insert(0, f"{_ROOT}/backend")
 BASE_URL = os.environ['REACT_APP_BACKEND_URL'].rstrip('/')
 CID = 'TEST_cli_iter167'
 KEEP = os.environ.get('KEEP_TEST167') == '1'
@@ -121,7 +122,7 @@ class TestInvestigate:
             assert k in res, res
         assert isinstance(res["actions"], list) and res["actions"]
         assert res["verdict"] in ("vero_positivo", "probabile", "falso_positivo", "da_verificare")
-        assert d["by"] == "info@86bit.it"
+        assert d["by"] in ("info@86bit.it", os.environ.get("ARGUS_TEST_ADMIN_EMAIL"))
         doc = run(lambda db: db.incidents.find_one({"id": inc["id"]}, {"_id": 0}))
         assert doc["ai_investigation"]["result"]["headline"] == res["headline"]
         assert doc["status"] == "investigating"

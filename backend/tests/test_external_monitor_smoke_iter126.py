@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iter126 — external_monitor endpoints smoke with a full 2FA-verified admin token."""
 import os
 import re
@@ -8,13 +9,13 @@ import pytest
 import requests
 from dotenv import dotenv_values
 
-fe = dotenv_values("/app/frontend/.env")
+fe = dotenv_values(f"{_ROOT}/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or fe["REACT_APP_BACKEND_URL"]).rstrip("/")
 
 
 @pytest.fixture(scope="module")
 def headers():
-    c = Path("/app/memory/test_credentials.md")
+    c = Path(f"{_ROOT}/memory/test_credentials.md")
     if not c.exists():
         pytest.skip("no credentials file")
     txt = c.read_text()

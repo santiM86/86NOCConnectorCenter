@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Iter128 — nuovi endpoint: POST /api/maintenance/{client_id}/silence-now e
 POST /api/security/rogue/investigate. Test tramite ingress pubblico con auth 2FA."""
 import os
@@ -8,7 +9,7 @@ import pytest
 import requests
 from dotenv import dotenv_values
 
-frontend_env = dotenv_values("/app/frontend/.env")
+frontend_env = dotenv_values(f"{_ROOT}/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or frontend_env.get("REACT_APP_BACKEND_URL")).rstrip("/")
 
 EMAIL = "info@86bit.it"

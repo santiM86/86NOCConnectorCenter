@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Verifica watchdog Agent v4 offline → alert 'AGENT OFFLINE' + Telegram (DB preview, con cleanup)."""
 import asyncio
 import os
@@ -6,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dotenv import load_dotenv
-load_dotenv("/app/backend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
 
 from database import db
 import alert_engine

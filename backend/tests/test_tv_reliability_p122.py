@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.22 TV: nessun troncamento silenzioso + liveness allineata. Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_tv_reliability_p122.py"""
 import asyncio
 import os
@@ -5,7 +6,7 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 TAG = f"test-tv122-{uuid.uuid4().hex[:5]}"
@@ -30,7 +31,7 @@ async def main():
     out = {d["device_ip"]: d for d in lr.dedup_poll_records(recs)}
     for ip in ("1.1.1.1", "1.1.1.2"):
         assert out[ip] is await ae._best_poll_record([r for r in recs if r["device_ip"] == ip]), ip
-    assert not os.path.exists("/app/backend/liveness.py") and "from liveness import" not in open(tv.__file__).read()
+    assert not os.path.exists(f"{_ROOT}/backend/liveness.py") and "from liveness import" not in open(tv.__file__).read()
     ok += 1
     print("c. TV e motore alert scelgono lo stesso record di poll (fonte unica liveness_resolver) OK")
 

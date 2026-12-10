@@ -1,6 +1,7 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 import os, asyncio
 from dotenv import load_dotenv
-load_dotenv("/app/backend/.env")
+load_dotenv(f"{_ROOT}/backend/.env")
 from motor.motor_asyncio import AsyncIOMotorClient
 
 

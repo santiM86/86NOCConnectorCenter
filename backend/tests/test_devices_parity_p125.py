@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P1.25a badge lista dispositivi = stesso calcolo di Salute Vitali/Panoramica/TV.
 Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_devices_parity_p125.py"""
 import asyncio
@@ -5,7 +6,7 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 CID = f"test-devpar-{uuid.uuid4().hex[:5]}"
@@ -22,7 +23,7 @@ def _st(r):
 
 async def statuses(cid):
     from routes import devices as dv
-    return dict(_st(r) for r in await dv.get_devices(client_id=cid, current_user=ADMIN))
+    return dict(_st(r) for r in await dv.get_devices(__import__('starlette.responses', fromlist=['Response']).Response(), client_id=cid, page=1, size=500, q=None, status=None, device_type=None, vital=None, current_user=ADMIN))
 
 
 async def vitals(cid):

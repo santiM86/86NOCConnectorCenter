@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Tests for POST /api/connector/sync-active-devices (HMAC/connector auth).
 Covers: auth, validation, sync logic (connector-source removal, manual/silenced preservation),
 dry_run, empty list safety, alert resolution on removal.
@@ -12,7 +13,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pathlib import Path
 
 # Load env vars from backend/.env and frontend/.env
-for p in ['/app/backend/.env', '/app/frontend/.env']:
+for p in [f"{_ROOT}/backend/.env", f"{_ROOT}/frontend/.env"]:
     try:
         for ln in Path(p).read_text().splitlines():
             if '=' in ln and not ln.strip().startswith('#'):
@@ -240,7 +241,7 @@ def test_alerts_auto_resolved_on_device_removal(headers, mongo, event_loop, clie
 # ========== CONNECTOR.PS1 INTEGRATION BLOCK PRESENT ==========
 
 def test_connector_ps1_has_sync_block():
-    ps1 = Path("/app/noc-connector/prg/src/connector.ps1").read_text(encoding="utf-8", errors="ignore")
+    ps1 = Path(f"{_ROOT}/noc-connector/prg/src/connector.ps1").read_text(encoding="utf-8", errors="ignore")
     assert "Sincronizzazione inversa Center" in ps1
     assert "connector/sync-active-devices" in ps1
     assert "active_ips" in ps1
@@ -252,5 +253,5 @@ def test_connector_ps1_has_sync_block():
 
 def test_version_json_is_3_5_25():
     import json
-    v = json.loads(Path("/app/noc-connector/prg/version.json").read_text())
+    v = json.loads(Path(f"{_ROOT}/noc-connector/prg/version.json").read_text())
     assert v["version"] == "3.5.25"

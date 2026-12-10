@@ -1,10 +1,11 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """P2.1 errori silenziosi con contatore. Esegui: cd /app/backend && set -a && . ./.env && set +a && python tests/test_silent_errors_p21.py"""
 import ast
 import asyncio
 import os
 import sys
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 from database import db  # noqa: E402
 
 CHAIN_FILES = ["alert_engine.py", "alert_filter.py", "liveness_resolver.py", "connector_watchdog.py",
@@ -49,7 +50,7 @@ async def main():
     # 3. nessun 'except Exception: pass' muto rimasto sui file della catena alert
     left = []
     for p in CHAIN_FILES:
-        t = ast.parse(open(os.path.join("/app/backend", p)).read())
+        t = ast.parse(open(os.path.join(f"{_ROOT}/backend", p)).read())
         for n in ast.walk(t):
             if isinstance(n, ast.ExceptHandler):
                 broad = n.type is None or (isinstance(n.type, ast.Name) and n.type.id in ("Exception", "BaseException"))

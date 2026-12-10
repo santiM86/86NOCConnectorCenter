@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Smoke test: connect 86NocAgent v4 to backend, verify hello/welcome/heartbeat
 and that managed_agents is populated. Run from /app:
 
@@ -16,7 +17,7 @@ import pymongo
 
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
-AGENT_BIN = "/app/noc-agent/build/bin/nocagent"
+AGENT_BIN = f"{_ROOT}/noc-agent/build/bin/nocagent"
 BACKEND_WS = "ws://localhost:8001/api/agent/ws"
 CLIENT_ID = "smoke-test-client"
 

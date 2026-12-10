@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Regression: 'Scarica ZIP' button must not fall into React SPA fallback.
 
 Bug 2026-05-07 (segnalato dall'utente con 2 screenshot):
@@ -91,7 +92,7 @@ def test_legacy_static_path_falls_back_to_html_in_production_like_envs():
 def test_connectors_page_source_uses_api_endpoint():
     """Il sorgente di ConnectorsPage.js NON deve piu' contenere il path statico
     /86NocConnector.zip nell'href del bottone 'Scarica ZIP'."""
-    src = "/app/frontend/src/pages/ConnectorsPage.js"
+    src = f"{_ROOT}/frontend/src/pages/ConnectorsPage.js"
     with open(src, "r", encoding="utf-8") as f:
         content = f.read()
     # La stringa /86NocConnector.zip non deve apparire come href del bottone download.

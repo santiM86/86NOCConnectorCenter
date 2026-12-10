@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """
 OSINT / Threat Intelligence endpoints — iteration 100
 Modulo: /api/osint (status, refresh, keys, lookup, kev, exposure)
@@ -15,7 +16,7 @@ BASE_URL = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
 # ---------- fixtures ----------
 @pytest.fixture(scope="module")
 def creds():
-    content = Path("/app/memory/test_credentials.md").read_text(encoding="utf-8")
+    content = Path(f"{_ROOT}/memory/test_credentials.md").read_text(encoding="utf-8")
     email = re.search(r"(?im)^\s*-\s*Email:\s*`([^`]+)`", content).group(1)
     pwd = re.search(r"(?im)^\s*-\s*Password:\s*`([^`]+)`", content).group(1)
     return {"email": email, "password": pwd}

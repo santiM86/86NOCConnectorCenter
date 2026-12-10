@@ -1,3 +1,4 @@
+import os as _os; _ROOT = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # radice del repo
 """Test predictive.evaluate_predictive_alerts threshold resolution + heartbeat fix.
 
 Retest (iteration 140) after fix on _emit heartbeat (both predictive.py and
@@ -20,7 +21,7 @@ import sys
 import uuid
 from datetime import datetime, timezone, timedelta
 
-sys.path.insert(0, "/app/backend")
+sys.path.insert(0, f"{_ROOT}/backend")
 
 from motor.motor_asyncio import AsyncIOMotorClient  # noqa: E402
 import predictive  # noqa: E402
