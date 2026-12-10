@@ -26,6 +26,7 @@ jobs:
       CORS_ORIGINS: http://localhost:3000
       REACT_APP_BACKEND_URL: http://127.0.0.1:8001
       ARGUS_DATA_DIR: ${{ github.workspace }}/.ci-data
+      ARGUS_CONNECTOR_STORAGE: ${{ github.workspace }}/.ci-data/connector_updates
       ARGUS_TEST_SEED_USERS: "1"
       ARGUS_TEST_SPREAD_IP: "1"
       ARGUS_TEST_ADMIN_EMAIL: ci-admin@argus-test.it
