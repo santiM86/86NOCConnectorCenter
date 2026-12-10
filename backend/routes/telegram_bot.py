@@ -133,6 +133,14 @@ async def _callback(cb: dict) -> None:
         await tn.bot_call(db, "answerCallbackQuery", {"callback_query_id": cb.get("id"), "text": _DENY, "show_alert": True})
         return
     alerts = await _targets(ref)
+    if alerts and action == "note":
+        chat = ((cb.get("message") or {}).get("chat") or {}).get("id")
+        card = await tt.find_by_message(db, chat, (cb.get("message") or {}).get("message_id")) if chat else None
+        label = alerts[0].get("device_name") or alerts[0].get("client_name") or "l'alert"
+        if card:
+            await tt.ask_note(db, str(chat), card, label if len(alerts) == 1 else f"{len(alerts)} alert", str(frm.get("id")))
+        await tn.bot_call(db, "answerCallbackQuery", {"callback_query_id": cb.get("id"), "text": "Rispondi al messaggio con la nota."})
+        return
     if not alerts or action not in ("ack", "mute"):
         msg = "Alert non trovato."
     else:
@@ -160,9 +168,31 @@ async def telegram_webhook(request: Request):
         await db.telegram_seen_chats.update_one({"chat_id": str(chat["id"])}, {"$set": {
             "chat_id": str(chat["id"]), "title": title, "type": chat.get("type"), "seen_at": _now()}}, upsert=True)
     frm = msg.get("from") or {}
+    if msg.get("reply_to_message") and msg.get("text") and chat.get("id") is not None:
+        await _reply_note(msg, chat, frm)
+        return {"ok": True}
     if chat.get("type") == "private" and frm.get("id") and not await _argus_user(str(frm["id"])):
         await _note_unmapped(frm)
     return {"ok": True}
+
+
+async def _reply_note(msg: dict, chat: dict, frm: dict) -> None:
+    """Risposta del tecnico alla scheda (o alla richiesta 📝 Nota) → nota sull'alert, con audit."""
+    target = await tt.find_by_message(db, chat["id"], msg["reply_to_message"].get("message_id"))
+    if not target or target.get("kind") not in ("alert", "note_prompt"):
+        return
+    user = await _argus_user(str(frm.get("id")))
+    if not user:
+        await _note_unmapped(frm)
+        await tn.send_telegram_text(db, tc.esc(_DENY), chat_id=str(chat["id"]), reply_to=msg.get("message_id"))
+        return
+    card = target if target.get("kind") == "alert" else await db.telegram_messages.find_one({"id": target.get("card_id")}, {"_id": 0})
+    ids = target.get("alert_ids") or []
+    n = await tt.add_note(db, card, ids, user, msg.get("text"))
+    await audit_logger.log(AuditAction.UPDATE_ALERT, user_id=user["id"], user_email=user.get("email") or "",
+                           resource_type="alert", resource_id=",".join(ids[:5]), success=bool(n),
+                           details={"via": "telegram", "action": "note", "alerts": ids[:25], "chars": len(msg.get("text") or ""),
+                                    "tg_id": str(frm.get("id"))})
 
 
 # ---------------------------------------------------------------- Impostazioni › Telegram (solo admin)
@@ -182,6 +212,8 @@ async def _settings_out() -> dict:
         "quiet_enabled": bool(cfg.get("telegram_quiet_enabled")),
         "quiet_start": cfg.get("telegram_quiet_start"), "quiet_end": cfg.get("telegram_quiet_end"),
         "quiet_severities": cfg.get("telegram_quiet_severities") or [],
+        "autodelete_mode": cfg.get("telegram_autodelete_mode") or "replies",
+        "autodelete_minutes": int(cfg.get("telegram_autodelete_resolved_minutes") or 0),
         "group_minutes": int(cfg.get("telegram_batch_minutes") or 2),
         "morning_enabled": bool(cfg.get("morning_digest_enabled", True)),
         "morning_time": cfg.get("morning_digest_time") or "08:00",
@@ -224,6 +256,18 @@ def _clean_settings(b: dict, user_ids: set) -> tuple:
     for k, ek in (("quiet_enabled", "telegram_quiet_enabled"), ("morning_enabled", "morning_digest_enabled")):
         if k in b:
             eng[ek] = bool(b[k])
+    if "autodelete_mode" in b:
+        if b["autodelete_mode"] not in ("replies", "all", "off"):
+            raise HTTPException(status_code=400, detail="Cancellazione automatica non valida")
+        eng["telegram_autodelete_mode"] = b["autodelete_mode"]
+    if "autodelete_minutes" in b:
+        try:
+            am = int(b["autodelete_minutes"])
+        except (TypeError, ValueError):
+            am = -1
+        if not 0 <= am <= 2880:
+            raise HTTPException(status_code=400, detail="Minuti di cancellazione: da 0 a 2880")
+        eng["telegram_autodelete_resolved_minutes"] = am
     if "morning_days" in b:
         eng["morning_digest_days"] = sorted({int(d) for d in (b.get("morning_days") or []) if str(d).isdigit() and 0 <= int(d) <= 6})
     if "group_minutes" in b:

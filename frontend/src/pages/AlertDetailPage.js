@@ -133,6 +133,20 @@ export default function AlertDetailPage() {
             </div>
           </div>
 
+          {(alert.notes || []).length > 0 && (
+            <div className="noc-panel p-5" data-testid="alert-notes-panel">
+              <h3 className="text-[var(--text-muted)] text-[10px] font-medium uppercase tracking-widest mb-3">Note dei tecnici</h3>
+              <div className="space-y-2">
+                {alert.notes.map((n) => (
+                  <div key={n.id} className="text-xs" data-testid={`alert-note-${n.id}`}>
+                    <div className="text-[var(--text-muted)] text-[10px]">{n.by} · {new Date(n.at).toLocaleString("it-IT")}{n.via === "telegram" ? " · da Telegram" : ""}</div>
+                    <div className="text-[var(--text-primary)] whitespace-pre-wrap">{n.text}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="noc-panel p-5">
             <h3 className="text-[var(--text-muted)] text-[10px] font-medium uppercase tracking-widest mb-2">Fonte</h3>
             <div className="flex items-center gap-2">

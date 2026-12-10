@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Area, AreaChart
 } from "recharts";
+import { fetchAllDevices } from "@/utils/devicesApi";
 
 const API = process.env.REACT_APP_BACKEND_URL;
 
@@ -58,9 +59,8 @@ export default function DeviceMetricsPage({ embeddedIp = null, embeddedClientId 
   useEffect(() => {
     if (embeddedIp) return;
     if (!selectedClient) return;
-    axios.get(`${API}/api/devices?client_id=${selectedClient}`, { headers })
-      .then(r => {
-        const list = Array.isArray(r.data) ? r.data : (r.data?.devices || r.data?.items || []);
+    fetchAllDevices({ client_id: selectedClient }, { headers })
+      .then(list => {
         // normalize to {ip, name} so existing UI keeps working
         const ds = list.map(d => ({
           ip: d.ip || d.ip_address || d.device_ip,

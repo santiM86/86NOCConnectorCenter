@@ -571,7 +571,8 @@ app.add_middleware(
     allow_origin_regex=_cors_regex,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-CSRF-Token"],
-    expose_headers=["X-CSRF-Token", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
+    expose_headers=["X-CSRF-Token", "X-RateLimit-Limit", "X-RateLimit-Remaining",
+                    "X-Total-Count", "X-Total-Pages", "X-Page", "X-Page-Size"],
     max_age=600,
 )
 app.add_middleware(SecurityHeadersMiddleware)

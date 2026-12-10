@@ -101,6 +101,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "telegram_batch_enabled": True,
     "telegram_batch_minutes": 2,
     "telegram_autodelete_resolved_minutes": 10,
+    # BLOCCO T+: "replies" = cancella solo le risposte (risolto, escalation, note); la scheda resta con lo stato.
+    # "all" = cancella anche la scheda (vecchio comportamento); "off" = non cancella nulla.
+    "telegram_autodelete_mode": "replies",
 }
 
 
@@ -624,7 +627,9 @@ async def morning_status_digest(db) -> dict:
     rows = await morning_digest_rows(db)
     resolved_night = await db.alerts.count_documents({
         "status": "resolved", "resolved_at": {"$gte": _night.astimezone(timezone.utc).isoformat()}})
-    body = _tc.fmt_morning(rows, resolved_night, f"{_now_loc:%d/%m %H:%M}")
+    vulns = await db.alerts.count_documents({"status": {"$in": ["active", "acknowledged"]},
+                                             "source_type": {"$regex": _tc.VULN_RX, "$options": "i"}})
+    body = _tc.fmt_morning(rows, resolved_night, f"{_now_loc:%d/%m %H:%M}", vulns=vulns)
     res = await send_telegram_text(db, body, chat_id=route_chat(cfg, "low"),
                                    token=cfg.get("telegram_bot_token") or None)
     logger.info("[telegram] riepilogo mattutino: %d clienti, %d risolti nella notte", len(rows), resolved_night)
@@ -632,9 +637,13 @@ async def morning_status_digest(db) -> dict:
 
 
 async def morning_digest_rows(db) -> list:
-    """Alert critici/alti aperti (attivi o presi in carico) raggruppati per cliente, max 3 per cliente."""
+    """Alert critici/alti GIÙ o guasti reali (attivi o presi in carico) per cliente, max 3 per cliente."""
+    import re
+    import telegram_cards as _tcm
     pipe = [
-        {"$match": {"status": {"$in": ["active", "acknowledged"]}, "severity": {"$in": ["critical", "high"]}}},
+        {"$match": {"status": {"$in": ["active", "acknowledged"]}, "severity": {"$in": ["critical", "high"]},
+                    "$and": [{"source_type": {"$regex": _tcm.MORNING_INCLUDE_RX, "$options": "i"}},
+                             {"source_type": {"$not": re.compile(_tcm.MORNING_NOISE_RX, re.I)}}]}},
         {"$group": {"_id": "$client_id", "total": {"$sum": 1}, "client_name": {"$first": "$client_name"},
                     "alerts": {"$topN": {"n": 3, "sortBy": {"severity": 1, "created_at": -1},
                                          "output": {"severity": "$severity", "title": "$title", "source_type": "$source_type",

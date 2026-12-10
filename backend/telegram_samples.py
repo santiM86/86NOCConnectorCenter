@@ -76,5 +76,5 @@ def text(kind: str, base_url: str = "", now: Optional[datetime] = None) -> str:
     if kind == "group":
         return tc.fmt_group("Galvan S.r.l.", group_items(now), base_url, "demo", "g-demo-01")
     if kind == "morning":
-        return tc.fmt_morning(morning_rows(), 6, f"{now.astimezone(tc._TZ):%d/%m} 08:00")
+        return tc.fmt_morning(morning_rows(), 6, f"{now.astimezone(tc._TZ):%d/%m} 08:00", vulns=37)
     raise KeyError(kind)

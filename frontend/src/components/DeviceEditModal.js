@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { fetchDevicesPage } from "@/utils/devicesApi";
 
 /**
  * Modale di modifica rapida del dispositivo.
@@ -108,8 +109,7 @@ export function DeviceEditModal({ clientId, device, open, onClose, onSaved }) {
   const reloadSavedDevice = async () => {
     try {
       const ip = device?.ip_address || device?.ip;
-      const { data } = await axios.get(`${API}/devices`, { params: { client_id: clientId } });
-      const list = Array.isArray(data) ? data : (data?.devices || []);
+      const { items: list } = await fetchDevicesPage({ client_id: clientId, q: ip, size: 500 });
       return list.find((d) => (d.ip_address || d.ip) === ip) || null;
     } catch {
       return null;

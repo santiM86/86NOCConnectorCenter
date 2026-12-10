@@ -26,6 +26,39 @@ const KeyRow = ({ k, onRevoke }) => (
   </div>
 );
 
+const FIELDS = [
+  ["connector_offline_min", "Connettore offline dopo (min)", 2, 60],
+  ["feed_per_client", "Allarmi per cliente nel feed", 5, 100],
+  ["refresh_sec", "Aggiornamento schermo (s)", 3, 60],
+  ["popup_sec", "Durata popup allarme (s)", 5, 300],
+  ["stale_banner_sec", "Avviso 'dati non aggiornati' dopo (s)", 10, 600],
+];
+
+const TvThresholds = () => {
+  const [f, setF] = useState(null);
+  useEffect(() => { axios.get(`${API}/settings`).then(({ data }) => setF(data)).catch(() => {}); }, []);
+  if (!f) return null;
+  const save = async () => {
+    try { const { data } = await axios.put(`${API}/settings`, f); setF(data); toast.success("Soglie TV salvate"); }
+    catch (e) { toast.error(e.response?.data?.detail?.toString?.() || "Errore salvataggio"); }
+  };
+  return (
+    <div className="noc-panel p-4 space-y-3 text-xs" data-testid="tv-thresholds">
+      <div className="font-semibold text-[var(--text-primary)]">Soglie degli schermi</div>
+      <div className="grid grid-cols-2 gap-3">
+        {FIELDS.map(([k, label, lo, hi]) => (
+          <label key={k} className="space-y-1 block"><span className="text-[var(--text-muted)]">{label} ({lo}–{hi})</span>
+            <Input type="number" min={lo} max={hi} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} className="h-8 text-xs w-28" data-testid={`tv-th-${k}`} /></label>))}
+        <label className="space-y-1 block"><span className="text-[var(--text-muted)]">Feed "altri allarmi": gravità minima</span>
+          <select value={f.feed_min_severity} onChange={(e) => setF({ ...f, feed_min_severity: e.target.value })} className="h-8 text-xs bg-[var(--bg-panel)] border border-[var(--bg-border)] rounded px-2 block" data-testid="tv-th-feed_min_severity">
+            <option value="high">Critici e alti</option><option value="critical">Solo critici</option>
+          </select></label>
+      </div>
+      <Button size="sm" className="h-8" onClick={save} data-testid="tv-th-save">Salva soglie</Button>
+    </div>
+  );
+};
+
 export default function TvKeysPage() {
   const navigate = useNavigate();
   const [keys, setKeys] = useState([]);
@@ -69,6 +102,7 @@ export default function TvKeysPage() {
           </div>
         </div>
       )}
+      <TvThresholds />
       <div data-testid="tv-keys-list">
         {keys.length === 0 && <div className="text-xs text-[var(--text-muted)]">Nessuna chiave creata.</div>}
         {keys.map((k) => <KeyRow key={k.id} k={k} onRevoke={revoke} />)}
