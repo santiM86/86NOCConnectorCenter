@@ -5,11 +5,15 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, PaperPlaneTilt, Users, Moon, SunHorizon, Eye, LinkSimple } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/admin/telegram`;
 const errMsg = (e) => e?.response?.data?.detail || "richiesta non riuscita";
 const SEVS = [["critical", "🔴 Critico"], ["high", "🟠 Alto"], ["medium", "🟡 Medio"], ["low", "🔵 Info"]];
 const DAYS = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
+const Time = ({ value, onChange, tid }) => (
+  <Input value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder="08:00" maxLength={5} inputMode="numeric" className="h-8 text-xs w-24" data-testid={tid} />
+);
 
 const Panel = ({ title, icon: I, tid, children }) => (
   <div className="noc-panel p-4 space-y-2 text-xs" data-testid={tid}>
@@ -32,6 +36,7 @@ const Buttons = ({ s, onSaved }) => {
       <div className="text-[var(--text-muted)]">Servono per "Prendo io", "Silenzia 1h" e "Apri". Indirizzo pubblico di ARGUS (https), usato anche per i link.</div>
       <div className="flex gap-2">
         <Input value={url} onChange={(e) => setUrl(e.target.value)} className="h-8 text-xs" data-testid="tg-public-url" />
+        <Button size="sm" variant="outline" className="h-8" onClick={() => save({ public_url: url }, onSaved, "Indirizzo salvato")} data-testid="tg-public-url-save">Salva indirizzo</Button>
         <Button size="sm" className="h-8" onClick={() => call("enable", { public_url: url })} data-testid="tg-webhook-enable">{s.webhook_active ? "Riattiva" : "Attiva"}</Button>
         {s.webhook_active && <Button size="sm" variant="outline" className="h-8" onClick={() => call("disable", {})} data-testid="tg-webhook-disable">Disattiva</Button>}
       </div>
@@ -58,13 +63,14 @@ const Channels = ({ s, onSaved }) => {
 
 const Quiet = ({ s, onSaved }) => {
   const [f, setF] = useState({ quiet_enabled: s.quiet_enabled, quiet_start: s.quiet_start, quiet_end: s.quiet_end, quiet_severities: s.quiet_severities });
-  const tog = (k) => setF({ ...f, quiet_severities: f.quiet_severities.includes(k) ? f.quiet_severities.filter((x) => x !== k) : [...f.quiet_severities, k] });
+  const grp = (k) => (k === "low" ? ["low", "info"] : [k]);
+  const tog = (k) => setF({ ...f, quiet_severities: f.quiet_severities.includes(k) ? f.quiet_severities.filter((x) => !grp(k).includes(x)) : [...f.quiet_severities, ...grp(k)] });
   return (
     <Panel title="Ore silenziose" icon={Moon} tid="tg-quiet">
       <label className="flex items-center gap-2"><input type="checkbox" checked={!!f.quiet_enabled} onChange={(e) => setF({ ...f, quiet_enabled: e.target.checked })} data-testid="tg-quiet-enabled" /> Attive: gli avvisi delle gravità scelte arrivano in un riepilogo a fine fascia. Sede/dispositivi giù e guasti hardware arrivano sempre.</label>
       <div className="flex gap-2 items-end">
-        <Field label="Dalle"><Input type="time" value={f.quiet_start} onChange={(e) => setF({ ...f, quiet_start: e.target.value })} className="h-8 text-xs w-28" data-testid="tg-quiet-start-t" /></Field>
-        <Field label="Alle"><Input type="time" value={f.quiet_end} onChange={(e) => setF({ ...f, quiet_end: e.target.value })} className="h-8 text-xs w-28" data-testid="tg-quiet-end-t" /></Field>
+        <Field label="Dalle"><Time value={f.quiet_start} onChange={(v) => setF({ ...f, quiet_start: v })} tid="tg-quiet-start-t" /></Field>
+        <Field label="Alle"><Time value={f.quiet_end} onChange={(v) => setF({ ...f, quiet_end: v })} tid="tg-quiet-end-t" /></Field>
         {SEVS.map(([k, l]) => <label key={k} className="flex items-center gap-1 pb-2"><input type="checkbox" checked={f.quiet_severities.includes(k)} onChange={() => tog(k)} data-testid={`tg-quiet-sev-${k}`} />{l}</label>)}
       </div>
       <Button size="sm" className="h-8" onClick={() => save(f, onSaved)} data-testid="tg-quiet-save">Salva</Button>
@@ -79,7 +85,7 @@ const Morning = ({ s, onSaved }) => {
     <Panel title="Riepilogo mattutino" icon={SunHorizon} tid="tg-morning">
       <label className="flex items-center gap-2"><input type="checkbox" checked={!!f.morning_enabled} onChange={(e) => setF({ ...f, morning_enabled: e.target.checked })} data-testid="tg-morning-enabled" /> Per cliente: critici/alti aperti, chi li ha presi in carico, risolti nella notte</label>
       <div className="flex gap-3 items-end">
-        <Field label="Orario"><Input type="time" value={f.morning_time} onChange={(e) => setF({ ...f, morning_time: e.target.value })} className="h-8 text-xs w-28" data-testid="tg-morning-time" /></Field>
+        <Field label="Orario"><Time value={f.morning_time} onChange={(v) => setF({ ...f, morning_time: v })} tid="tg-morning-time" /></Field>
         {DAYS.map((d, i) => <label key={d} className="flex items-center gap-1 pb-2"><input type="checkbox" checked={f.morning_days.includes(i)} onChange={() => tog(i)} data-testid={`tg-morning-day-${i}`} />{d}</label>)}
       </div>
       <Button size="sm" className="h-8" onClick={() => save(f, onSaved)} data-testid="tg-morning-save">Salva</Button>
@@ -91,7 +97,7 @@ const UserMap = ({ s, onSaved }) => {
   const [map, setMap] = useState(s.user_map);
   const [add, setAdd] = useState({ tg_id: "", tg_name: "", user_id: "" });
   const name = (id) => (s.users.find((u) => u.id === id) || {}).name || id;
-  const commit = (m) => save({ user_map: m }, (d) => { setMap(d.user_map); onSaved(d); }, "Associazioni salvate");
+  const commit = (m, after) => save({ user_map: m }, (d) => { setMap(d.user_map); if (after) after(); onSaved(d); }, "Associazioni salvate");
   return (
     <Panel title="Tecnici Telegram → utenti ARGUS" icon={Users} tid="tg-usermap">
       <div className="text-[var(--text-muted)]">Solo gli utenti associati possono usare i pulsanti; gli altri ricevono un rifiuto. Chi scrive /start al bot o preme un pulsante compare in "da associare".</div>
@@ -105,10 +111,11 @@ const UserMap = ({ s, onSaved }) => {
       <div className="flex gap-2">
         <Input placeholder="ID Telegram" value={add.tg_id} onChange={(e) => setAdd({ ...add, tg_id: e.target.value })} className="h-8 text-xs w-40" data-testid="tg-map-tgid" />
         <Input placeholder="Nome (facoltativo)" value={add.tg_name} onChange={(e) => setAdd({ ...add, tg_name: e.target.value })} className="h-8 text-xs w-40" data-testid="tg-map-tgname" />
-        <select value={add.user_id} onChange={(e) => setAdd({ ...add, user_id: e.target.value })} className="h-8 text-xs bg-[var(--bg-panel)] border border-[var(--bg-border)] rounded px-2" data-testid="tg-map-user">
-          <option value="">Utente ARGUS…</option>{s.users.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.role})</option>)}
-        </select>
-        <Button size="sm" className="h-8" disabled={!add.tg_id || !add.user_id} onClick={() => { commit([...map.filter((x) => x.tg_id !== add.tg_id), add]); setAdd({ tg_id: "", tg_name: "", user_id: "" }); }} data-testid="tg-map-add">Associa</Button>
+        <Select value={add.user_id} onValueChange={(v) => setAdd({ ...add, user_id: v })}>
+          <SelectTrigger className="h-8 text-xs w-72" data-testid="tg-map-user"><SelectValue placeholder="Utente ARGUS…" /></SelectTrigger>
+          <SelectContent>{s.users.map((u) => <SelectItem key={u.id} value={u.id} className="text-xs" data-testid={`tg-map-user-${u.id}`}>{u.name} · {u.email} ({u.role})</SelectItem>)}</SelectContent>
+        </Select>
+        <Button size="sm" className="h-8" disabled={!add.tg_id || !add.user_id} onClick={() => commit([...map.filter((x) => x.tg_id !== add.tg_id), add], () => setAdd({ tg_id: "", tg_name: "", user_id: "" }))} data-testid="tg-map-add">Associa</Button>
       </div>
     </Panel>
   );

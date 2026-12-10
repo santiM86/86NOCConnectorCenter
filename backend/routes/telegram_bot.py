@@ -23,6 +23,10 @@ _CHAT_RX = re.compile(r"^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$")
 _TIME_RX = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _URL_RX = re.compile(r"^https://[A-Za-z0-9.-]+(:\d{2,5})?(/[A-Za-z0-9._~/-]*)?$")
 _SEVS = ("critical", "high", "medium", "low")
+_SEV_IT = {"critical": "Critico", "high": "Alto", "medium": "Medio", "low": "Info"}
+_ELIGIBLE = {"role": {"$nin": ["viewer", "readonly", "customer"]}, "is_active": {"$ne": False}}
+_SEND_ERR = {"telegram_chat_id_missing": "Nessuna chat configurata per questa gravità: impostala in Canali per gravità o in Alert Engine",
+             "telegram_token_missing": "Token del bot non impostato: configuralo in Impostazioni › Alert Engine"}
 _DENY = "Non sei associato a un utente ARGUS: chiedi a un amministratore di collegarti in Impostazioni › Telegram."
 
 
@@ -166,8 +170,7 @@ async def telegram_webhook(request: Request):
 async def _settings_out() -> dict:
     cfg = await ae.get_config(db)
     bot = await tt.bot_config(db)
-    users = await db.users.find({"role": {"$nin": ["viewer", "readonly", "customer"]}},
-                                {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}).to_list(500)
+    users = await db.users.find(_ELIGIBLE, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1}).to_list(500)
     return {
         "public_url": bot.get("public_url") or "",
         "webhook_active": bool(bot.get("webhook_active")),
@@ -207,7 +210,7 @@ def _clean_settings(b: dict, user_ids: set) -> tuple:
         for s in _SEVS:
             v = str((b.get("routes") or {}).get(s) or "").strip()
             if v and not _CHAT_RX.match(v):
-                raise HTTPException(status_code=400, detail=f"Chat non valida per {s}")
+                raise HTTPException(status_code=400, detail=f"Chat non valida per {_SEV_IT[s]}")
             if v:
                 routes[s] = v
         eng["telegram_routes"] = routes
@@ -247,7 +250,7 @@ def _clean_settings(b: dict, user_ids: set) -> tuple:
 async def put_settings(request: Request, current_user: dict = Depends(get_current_user)):
     _admin(current_user)
     b = await _body(request)
-    user_ids = {u["id"] async for u in db.users.find({}, {"_id": 0, "id": 1})}
+    user_ids = {u["id"] async for u in db.users.find(_ELIGIBLE, {"_id": 0, "id": 1})}
     eng, bot = _clean_settings(b, user_ids)
     if eng:
         await ae.save_config(db, eng)
@@ -312,5 +315,6 @@ async def send_preview(kind: str, current_user: dict = Depends(get_current_user)
     body = "🧪 <i>Messaggio di prova</i>\n" + ts.text(kind, await tt.base_url(db))
     res = await tn.send_telegram_text(db, tc.cap(body), chat_id=chat)
     if not res.get("success"):
-        raise HTTPException(status_code=400, detail=str(res.get("error") or res.get("detail") or "Invio fallito")[:200])
+        err = res.get("error")
+        raise HTTPException(status_code=400, detail=_SEND_ERR.get(err) or "Telegram ha rifiutato l'invio: controlla token e chat")
     return {"ok": True, "chat_id": res.get("chat_id")}

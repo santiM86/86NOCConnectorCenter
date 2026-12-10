@@ -1,0 +1,45 @@
+{
+  "summary": "BLOCCO T (Telegram NOC alerts) - backend + frontend tested. Backend: new pytest suite of 21 tests, all PASS. It covers the GET settings shape, PUT validation (chat, time, group_minutes 0/31/abc, http public_url, unknown user id, non-numeric tg_id, duplicate tg_id, non-dict body), valid values saved and read back, 403 for a real TEST_ operator user on all /api/admin/telegram/* routes, 401 without login, webhook 401 with no or wrong secret token, 10 previews with no internal names and <script> escaped, send 404 for an unknown kind and 400 when no chat is configured, webhook enable 400 for an http url. Existing lifecycle script test_telegram_block_t.py PASS 7/7 when run with python and the .env loaded (pytest collects 0 items from it). Frontend: Settings > Telegram button opens /settings/telegram; all 6 panels and 10 preview cards show, with bold labels and no injected script. Tested in the UI: invalid chat error toast, group 45 error toast, group minutes/morning days/morning time/quiet severities still saved after reload, user mapping add/reload/Rimuovi, invalid tg id error toast, non-https webhook error toast, test send error toast. No real Telegram message was sent (no chat is configured; the stored bot token is a fake 999999... value). Settings restored afterwards.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/telegram/previews/{kind}/send", "issue": "Returns the raw internal code 'telegram_chat_id_missing' (or 'telegram_token_missing' / the raw Telegram HTTP body) as the 400 detail, and the UI shows it as the toast. It should be a clear Italian message, e.g. 'Nessuna chat configurata per questa gravità: impostala in Canali per gravità'."},
+      {"endpoint": "PUT /api/admin/telegram/settings", "issue": "Error text 'Chat non valida per critical' shows the English severity key. Use the Italian label (Critico/Alto/Medio/Info)."},
+      {"endpoint": "PUT /api/admin/telegram/settings (user_map)", "issue": "Mapping checks user_ids against ALL users, including viewer/customer/inactive. The UI list leaves those out and _argus_user() rejects them at callback time. Validate against the same set as _settings_out().users so a mapping that can never work is not saved."},
+      {"endpoint": "telegram cards / base_url", "issue": "tt.base_url() comes only from telegram_bot_config.public_url, which is saved only by webhook/enable (the UI has no plain Save for public_url). Until the webhook is enabled, cards have no 'Apri in ARGUS' link (all preview cards showed 0 links and only 'ID xxxx'). Consider a fallback or a separate save for public_url."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TelegramSettingsPage Quiet", "issue": "The '🔵 Info' checkbox only toggles 'low'. The default list contains 'info', which has no checkbox, so unchecking Info in the UI (saved as ['high','medium','info']) still silences severity=info alerts during quiet hours. Toggle 'low' and 'info' together, or drop 'info' when 'low' is unchecked.", "selector": "[data-testid=tg-quiet-sev-low]", "priority": "MEDIUM"},
+      {"component": "TelegramSettingsPage UserMap", "issue": "Associa clears the inputs right away (setAdd reset runs before the async commit finishes). When the save fails (e.g. tg id 'abc'), the typed values are lost.", "selector": "[data-testid=tg-map-add]", "priority": "LOW"},
+      {"component": "TelegramSettingsPage UserMap select", "issue": "Users are listed as 'name (role)' only. 4 entries all read 'Test User (operator)' and cannot be told apart. Add the email.", "selector": "[data-testid=tg-map-user]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/settings/telegram", "issues": ["Native <input type=time> shows AM/PM (10:00 PM) in an Italian app. Use 24h or a shadcn-style time picker.", "Native <select> for the ARGUS user instead of the shadcn Select.", "The page is max-w-5xl and leaves about 45% of a 1920 screen empty on the right (minor)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_telegram_settings_api_blockt.py", "/app/backend/tests/test_telegram_block_t.py", "/app/test_reports/pytest/pytest_telegram_blockt.xml"],
+  "action_items": [
+    "Fix the quiet severities 'Info' checkbox so it also covers the hidden 'info' severity",
+    "Show a clear Italian error for test sends when no chat or token is set, instead of telegram_chat_id_missing",
+    "Use Italian severity labels in 'Chat non valida per <sev>'",
+    "In user_map, validate only users that can be mapped (not viewer/customer/inactive)",
+    "Let public_url be saved without enabling the webhook (or add a fallback) so the 'Apri in ARGUS' link and button show",
+    "UserMap: keep the inputs when the save fails; show the email in the user select",
+    "Optional: make test_telegram_block_t.py pytest-collectable (it currently needs python + .env loaded)"
+  ],
+  "critical_code_review_comments": [
+    "telegram_bot.py: webhook auth uses hmac.compare_digest on the decrypted secret. Good, with no secret leak in GET.",
+    "Callback ack (_do_ack) does not check whether the mapped operator has access to that alert's client (tenant scope). Any mapped non-viewer user can ack any alert by ref. Acceptable for an internal NOC, but note it if per-client operator scoping exists.",
+    "send_preview: when routes are set and the bot token is fake or invalid, the raw Telegram response body text[:200] goes back to the UI.",
+    "Previews rendered with dangerouslySetInnerHTML. The backend escapes the data (verified: <script> shows as &lt;script&gt;), but this relies on the backend always escaping."
+  ],
+  "updated_files": ["/app/backend/tests/test_telegram_settings_api_blockt.py"],
+  "success_rate": {"backend": "100% (21/21 API + 7/7 lifecycle)", "frontend": "100% of requested flows work; 1 medium logic bug (quiet Info) + minor UX"},
+  "seed_data_creation": "Temporary TEST_tg_<hex>@test.it operator user created through /api/admin/users for the 403 check, then deleted by id. Telegram settings restored to: routes empty, user_map [], quiet_severities [medium,low,info], group_minutes 2, morning 08:00 days 0-5. telegram_bot_config 'global' doc now exists with user_map [] and updated_at (before: no doc). This has no functional effect.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: POST /api/auth/login, then verify-2fa with pyotp TOTP NMHDJNO53WLTOSREUXWERE6FDH5TAKC3. For the UI, filling the login form right after load gets wiped. Instead, wait for login-email-input, then set localStorage noc_token/noc_refresh_token from the API login and go to /settings/telegram. Do NOT remove sonner toast DOM nodes (it crashes React). The stored telegram_bot_token is a fake '999999...' and telegram_chat_id is empty, so test sends fail locally with telegram_chat_id_missing. If you set routes, sends WILL call api.telegram.org (with the fake token). Never enable the webhook with an https URL. Run the lifecycle test with: set -a; . backend/.env; set +a; python backend/tests/test_telegram_block_t.py"
+}
