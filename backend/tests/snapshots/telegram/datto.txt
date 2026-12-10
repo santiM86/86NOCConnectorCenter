@@ -1,0 +1,7 @@
+🟠 ALTO · <b>Galvan S.r.l.</b>
+<b>Cosa:</b> Server Datto offline da 2 h: SRV-FILE
+<b>Dispositivo:</b> SRV-FILE
+<b>Da quando:</b> 07:07 (da 2 h 10 min)
+<b>Impatto:</b> monitoraggio remoto e patch del PC non attivi
+<b>Cosa fare:</b> 1) Apri il dispositivo nel portale Datto RMM 2) Riavvia il servizio agente se il PC è acceso
+🔗 <a href="https://argus.example.it/alerts/a1b2c3d4-0004">Apri in ARGUS</a> · ID a1b2c3d4

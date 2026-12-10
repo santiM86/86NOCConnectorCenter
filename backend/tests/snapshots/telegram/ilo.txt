@@ -1,0 +1,7 @@
+🟠 ALTO · <b>Galvan S.r.l.</b>
+<b>Cosa:</b> Alimentatore PSU 2 guasto
+<b>Dispositivo:</b> SRV-HV01 · 192.168.10.20 · Server
+<b>Da quando:</b> 09:05 (da 12 min) · ripetuto 3 volte
+<b>Impatto:</b> rischio guasto fisico del server o dell'apparato
+<b>Cosa fare:</b> 1) Apri la console iLO e verifica il componente 2) Apri ticket al produttore se in garanzia 3) Pianifica la sostituzione
+🔗 <a href="https://argus.example.it/alerts/a1b2c3d4-0006">Apri in ARGUS</a> · ID a1b2c3d4

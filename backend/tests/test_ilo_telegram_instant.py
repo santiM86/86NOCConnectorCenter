@@ -30,8 +30,19 @@ class FakeColl:
     async def update_one(self, *a, **k):
         return None
 
+    async def count_documents(self, *a, **k):
+        return 0
+
+    async def find_one_and_update(self, *a, **k):
+        return None
+
 
 class FakeDB:
+    def __getattr__(self, name):  # ogni altra collezione: vuota
+        c = FakeColl()
+        setattr(self, name, c)
+        return c
+
     def __init__(self):
         self.alerts = FakeColl()
         self.clients = FakeColl()
@@ -49,8 +60,9 @@ async def fake_get_config(db):
     return {
         "channels": ["push", "telegram"],
         "telegram_enabled": True,
-        "telegram_min_severity": "critical",
+        "telegram_min_severity": "medium",
         "telegram_quiet_enabled": True,
+        "telegram_quiet_severities": ["medium", "low", "info"],
         "telegram_quiet_start": "00:00",   # quiet SEMPRE attivo per il test
         "telegram_quiet_end": "23:59",
         "telegram_chat_id": "123",
@@ -94,7 +106,7 @@ async def run():
     async def _no_maint(db, cid, ip):
         return False
     maintenance_gate.is_in_maintenance = _no_maint
-    noise = dict(psu_alert); noise["instant"] = False; noise["source_type"] = "info"
+    noise = dict(psu_alert); noise["instant"] = False; noise["source_type"] = "info"; noise["severity"] = "medium"
     res2 = await alert_engine.notify_alert_telegram(db, noise)
     assert res2 == "queued", f"atteso queued in quiet hours, invece: {res2}"
     assert len(TG_CALLS) == 0

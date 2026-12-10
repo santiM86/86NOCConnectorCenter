@@ -361,6 +361,7 @@ from routes.tv_dashboard import router as tv_dashboard_router, admin_router as t
 from routes.ai_status import router as ai_status_router
 from routes.system_status import router as system_status_router
 from routes.backup_settings import router as backup_settings_router
+from routes.telegram_bot import router as telegram_bot_router
 from routes.vulnerability import router as vulnerability_router
 from routes.advanced_features import router as advanced_features_router
 from routes.backup import router as backup_router
@@ -444,6 +445,7 @@ app.include_router(tv_keys_router)
 app.include_router(ai_status_router)
 app.include_router(system_status_router)
 app.include_router(backup_settings_router)
+app.include_router(telegram_bot_router)
 app.include_router(vulnerability_router)
 app.include_router(advanced_features_router)
 app.include_router(backup_router)
@@ -823,6 +825,14 @@ async def startup_event():
         from pymongo import ASCENDING
         await db.refresh_tokens.create_index("created_at", expireAfterSeconds=86400 * 30)
         await db.web_proxy_requests.create_index("created_at", expireAfterSeconds=300)
+        # BLOCCO T: filo Telegram per alert, raggruppamento per cliente, silenzia 1h
+        await db.telegram_messages.create_index([("alert_ids", 1), ("kind", 1)])
+        await db.telegram_messages.create_index([("client_id", 1), ("chat_id", 1), ("sent_at", -1)])
+        await db.telegram_mutes.create_index("key", unique=True)
+        await db.telegram_mutes.create_index("expire_at", expireAfterSeconds=0)
+        await db.telegram_seen_chats.create_index("chat_id", unique=True)
+        import telegram_threads as _tt
+        await _tt.migrate_defaults(db)
 
         # === NEW: Missing indexes for performance ===
 

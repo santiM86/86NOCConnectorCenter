@@ -1,0 +1,8 @@
+🔴 CRITICO · <b>Galvan S.r.l.</b>
+<b>Cosa:</b> Domain controller SRV-DC01 non risponde
+<b>Dispositivo:</b> SRV-DC01 · 192.168.10.5 · Domain controller
+<b>Da quando:</b> 09:11 (da 6 min)
+<b>Impatto:</b> accesso utenti, DNS e cartelle condivise a rischio
+<b>Causa probabile:</b> solo questo host: server spento o bloccato (confidenza 85%)
+<b>Cosa fare:</b> 1) Verifica dalla console iLO/Hyper-V se è acceso 2) Controlla i servizi critici (AD, DNS, file) 3) Avvisa il cliente se supera 15 min
+🔗 <a href="https://argus.example.it/alerts/a1b2c3d4-0001">Apri in ARGUS</a> · ID a1b2c3d4

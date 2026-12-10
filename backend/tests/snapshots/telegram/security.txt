@@ -1,0 +1,7 @@
+🔴 CRITICO · <b>Galvan S.r.l.</b>
+<b>Cosa:</b> Comunicazione con IP malevolo (C2) da PC-MARIO &lt;script&gt;
+<b>Dispositivo:</b> PC-MARIO · 192.168.10.44 · PC
+<b>Da quando:</b> 09:15 (da 2 min)
+<b>Impatto:</b> possibile compromissione o esposizione: rischio per i dati
+<b>Cosa fare:</b> 1) Isola l'host se l'attività è confermata 2) Verifica l'attività con l'utente 3) Apri un incidente di sicurezza
+🔗 <a href="https://argus.example.it/alerts/a1b2c3d4-0005">Apri in ARGUS</a> · ID a1b2c3d4

@@ -46,10 +46,13 @@ async def main():
     ]
     for name, fn in jobs:
         CNT.clear()
+        import time as _t
+        t0 = _t.perf_counter()
         await fn()
+        ms = (_t.perf_counter() - t0) * 1000
         tot = sum(CNT.values())
         top = ", ".join(f"{k}={v}" for k, v in CNT.most_common(4))
-        print(f"{tot:6d} query  {name:18s} top: {top}", flush=True)
+        print(f"{tot:6d} query {ms:7.0f} ms  {name:18s} top: {top}", flush=True)
 
 
 asyncio.run(main())

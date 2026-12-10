@@ -1,0 +1,7 @@
+🟠 ALTO · <b>Galvan S.r.l.</b>
+<b>Cosa:</b> Backup VM KO: GESTIONALE (host HV01)
+<b>Dispositivo:</b> GESTIONALE
+<b>Da quando:</b> 07:42 (da 1 h 35 min)
+<b>Impatto:</b> nessun backup recente: in caso di guasto si perdono i dati dall'ultimo backup riuscito
+<b>Cosa fare:</b> 1) Apri il job nella console di backup e leggi l'errore 2) Rilancia il job manualmente 3) Verifica lo spazio sul repository
+🔗 <a href="https://argus.example.it/alerts/vmbackup-demo-0003">Apri in ARGUS</a> · ID emo-0003

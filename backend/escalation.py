@@ -126,6 +126,11 @@ async def _run_once(db) -> int:
                 log_context={"alert_id": alert.get("id"), "type": "escalation"},
             )
             escalated += 1
+            try:  # BLOCCO T2: risposta nel filo Telegram dell'alert
+                import telegram_threads as _tt
+                await _tt.on_escalation(db, alert, wait_minutes)
+            except Exception as e:  # noqa: BLE001
+                logger.debug(f"[escalation] telegram reply failed: {e}")
             logger.info(
                 f"[escalation] Alert {alert.get('id')} ({alert.get('severity')}) "
                 f"escalated to roles {roles}"
