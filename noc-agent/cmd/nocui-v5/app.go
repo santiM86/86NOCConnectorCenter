@@ -64,14 +64,6 @@ type HealthSnapshot struct {
 }
 
 // Device è una singola riga della pagina Dispositivi.
-type Device struct {
-	IP         string  `json:"ip"`
-	Name       string  `json:"name,omitempty"`
-	Status     string  `json:"status"` // online / offline / pending
-	LastPollAt string  `json:"last_poll_at,omitempty"`
-	LatencyMs  float64 `json:"latency_ms,omitempty"`
-	DeviceType string  `json:"device_type,omitempty"`
-}
 
 // DiscoveredEndpoint è una scoperta passiva ARP/mDNS/SNMP.
 type DiscoveredEndpoint struct {
@@ -161,12 +153,7 @@ func (a *App) ListDevices() ([]Device, error) {
 	if info.BackendURL == "" || info.Token == "" {
 		return nil, fmt.Errorf("agent non configurato")
 	}
-	url := strings.TrimRight(info.BackendURL, "/") + "/api/devices?token=" + info.Token
-	out, err := httpGetJSON[[]Device](url, 10*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return fetchAllDevices(info.BackendURL, info.Token)
 }
 
 // ListDiscovered ritorna gli endpoint scoperti dal connector locale.

@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  pull-requests: write  # solo per il commento con il riepilogo dei test
+
 jobs:
   backend:
     # Nome invariato: è il controllo obbligatorio della protezione di main.
@@ -69,6 +73,17 @@ jobs:
       - name: Test backend (pytest)
         working-directory: backend
         run: python -m pytest tests -q -rs -p no:cacheprovider --junitxml=../pytest-ci.xml
+      - name: Riepilogo dei test in italiano (pagina dell'esecuzione e commento nella PR)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f pytest-ci.xml ] || { echo "Nessun rapporto pytest (i test non sono partiti)" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          python backend/tests/_support/ci_report.py pytest-ci.xml > ci-report.md
+          cat ci-report.md >> "$GITHUB_STEP_SUMMARY"
+          { echo "<!-- argus-ci-report -->"; cat ci-report.md; echo; echo "_Esecuzione: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}_"; } > ci-comment.md
+          gh pr comment "$PR" --edit-last --body-file ci-comment.md || gh pr comment "$PR" --body-file ci-comment.md || echo "commento non pubblicato (permessi)"
       - name: Log del backend se qualcosa fallisce
         if: failure()
         run: tail -n 300 backend-ci.log
