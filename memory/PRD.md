@@ -10122,3 +10122,11 @@ Health null è normale HPE (usa i sottosistemi).
 - Stato AI: costo oggi/mese, budget (barra), per funzione/modello, % cache, escalation; budget modificabile in Modelli e limite.
 - Test tests/test_ai_cost_p31.py 8/8 (prima fallisce). Mock dei test A2/SOC aggiornati ai nuovi parametri.
 - Prossimi: P3.1-2 regole/KB prima + feedback utile -> KB, P3.1-3 iLO/porte/SOC sui livelli con input snello, P3.1-4 Batch, P3.1-5 set di qualita', poi B (B3 indice univoco, B4, B5).
+## 2026-12-10 Main = cafae83 (PR #566, P3.1-1). Piano "ARGUS ENTERPRISE" 5 blocchi (0 backup, 1 health+bug C, 2 dati/prestazioni B3-B5+B0 fase 2, 3 CI con Mongo, 4 sicurezza); P3.1-2..6 dopo.
+## BLOCCO 0 BACKUP: PRONTO PER SALVARE
+- backend/db_backup.py: mongodump --gzip --archive (URI in file --config 0600, mai in ps), EXCLUDE_DEFAULT (cache/lock/contatori/sessioni/code), rotazione 7 giornalieri + 4 settimanali (domenica), rclone copyto + pulizia remota dei soli file argus-* (mai sync), backup_runs, Telegram (riuscito con dimensione/durata, avviso se BACKUP_RCLONE_REMOTE manca o la copia fallisce, fallito con motivo e URL nascosto), restore_test in argus_restore_test (collezioni principali, --tutto) poi drop, status(), freshness_loop (leader, alle 9: avviso se l'ultimo backup riuscito ha piu' di 26 h).
+- scripts/backup_mongo.py, scripts/backup_restore_test.py; deploy/backup/argus-backup.service + .timer (02:30 Europe/Rome, Persistent), deploy/backup/README.md (istruzioni Marco).
+- GET /api/admin/system/backup (admin); pagina /settings/system-status "Stato sistema" (link in Impostazioni).
+- Env: BACKUP_DIR, BACKUP_RCLONE_REMOTE, BACKUP_RCLONE_CONFIG, BACKUP_KEEP_DAILY, BACKUP_KEEP_WEEKLY, BACKUP_EXCLUDE.
+- Test tests/test_backup_block0.py 8/8 (mongodump/mongorestore reali, rclone finto).
+- CI oggi fa solo compileall (BLOCCO 3 aggiungera' Mongo + pytest).

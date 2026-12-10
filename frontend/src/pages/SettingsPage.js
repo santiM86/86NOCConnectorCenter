@@ -221,6 +221,20 @@ export default function SettingsPage() {
             </div>
             <div className="flex items-center justify-between pt-3 border-t border-[var(--bg-border)]">
               <div>
+                <p className="text-[var(--text-primary)] text-xs font-medium">Stato sistema</p>
+                <p className="text-[var(--text-muted)] text-[10px] mt-0.5">
+                  Backup MongoDB notturno: ultimo esito, copia fuori dal server, prova di ripristino.
+                </p>
+              </div>
+              <Button size="sm" variant="outline"
+                onClick={() => navigate("/settings/system-status")}
+                className="rounded-md text-xs h-7 border-[var(--bg-border)] hover:bg-[var(--bg-hover)]"
+                data-testid="open-system-status-btn">
+                Apri
+              </Button>
+            </div>
+            <div className="flex items-center justify-between pt-3 border-t border-[var(--bg-border)]">
+              <div>
                 <p className="text-[var(--text-primary)] text-xs font-medium">Hornetsecurity 365 Backup</p>
                 <p className="text-[var(--text-muted)] text-[10px] mt-0.5">
                   Monitoraggio backup Microsoft 365 (Mailbox, OneDrive, SharePoint, Teams) per tutti i tenant.
