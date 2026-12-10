@@ -115,3 +115,7 @@ backend/bin/mongodump
 backend/bin/mongorestore
 backend/bin/rclone
 backups/
+
+# credenziali di prova del preview: mai nel repo
+memory/.tok.txt
+memory/test_credentials.md
