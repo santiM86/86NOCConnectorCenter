@@ -244,14 +244,10 @@ async def count_alerts(client_id: Optional[str] = None, status: Optional[str] = 
     """P1.15: conteggio vero (nessun tetto) per severita'."""
     if current_user.get("role") == "client":
         client_id = current_user.get("client_id")
-    q = {}
-    if client_id:
-        q["client_id"] = client_id
-    if status:
-        q["status"] = status
-    by = {r["_id"] or "low": r["n"] async for r in db.alerts.aggregate(
-        [{"$match": q}, {"$group": {"_id": "$severity", "n": {"$sum": 1}}}])}
-    return {"total": sum(by.values()), "by_severity": by}
+    import alert_counts
+    by_c = await alert_counts.counts_by_client(db, [client_id] if client_id else None, status or "active")
+    t = alert_counts.totals(by_c)
+    return {"total": t.pop("total"), "by_severity": t}
 
 
 @router.get("/alerts/{alert_id}", response_model=AlertResponse)
@@ -297,10 +293,9 @@ async def update_alert(alert_id: str, update: AlertUpdate, current_user: dict = 
 
 @router.get("/stats/summary")
 async def get_stats_summary(current_user: dict = Depends(get_current_user)):
-    pipeline = [{"$match": {"status": "active"}}, {"$group": {"_id": "$severity", "count": {"$sum": 1}}}]
-    severity_counts = await db.alerts.aggregate(pipeline).to_list(10)
-    counts = {s["_id"]: s["count"] for s in severity_counts}
-    total_active = sum(counts.values())
+    import alert_counts
+    counts = alert_counts.totals(await alert_counts.counts_by_client(db))
+    total_active = counts.pop("total")
     total_clients = await db.clients.count_documents({})
     total_devices = await db.devices.count_documents({})
     return {

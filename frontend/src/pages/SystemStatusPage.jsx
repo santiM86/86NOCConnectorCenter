@@ -3,6 +3,7 @@ import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowClockwise, Database } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { SystemHealthBox } from "@/components/SystemHealthBox";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/admin/system`;
 const fmt = (v) => (v ? new Date(v).toLocaleString("it-IT") : "—");
@@ -43,6 +44,7 @@ export default function SystemStatusPage() {
         <h1 className="text-lg font-semibold text-[var(--text-primary)]">Stato sistema</h1>
         <Button size="sm" variant="outline" onClick={load} className="h-7 gap-1" data-testid="system-status-refresh"><ArrowClockwise size={12} /> Aggiorna</Button>
       </div>
+      <SystemHealthBox />
       <div className="noc-panel p-4" data-testid="backup-panel">
         <div className="font-semibold text-xs text-[var(--text-primary)] mb-2 flex items-center gap-1"><Database size={13} /> Backup MongoDB</div>
         {st.stale && <div className="text-red-300 text-xs mb-2" data-testid="backup-stale">Nessun backup riuscito nelle ultime 26 ore: controllare il timer argus-backup sul server.</div>}
