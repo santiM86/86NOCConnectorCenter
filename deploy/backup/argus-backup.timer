@@ -1,0 +1,10 @@
+[Unit]
+Description=ARGUS backup MongoDB ogni notte alle 02:30
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Europe/Rome
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

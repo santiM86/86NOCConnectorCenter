@@ -354,6 +354,7 @@ from routes.printer_discovery import router as printer_discovery_router
 from routes.printer_advanced import router as printer_advanced_router
 from routes.tv_dashboard import router as tv_dashboard_router, admin_router as tv_keys_router
 from routes.ai_status import router as ai_status_router
+from routes.system_status import router as system_status_router
 from routes.vulnerability import router as vulnerability_router
 from routes.advanced_features import router as advanced_features_router
 from routes.backup import router as backup_router
@@ -435,6 +436,7 @@ app.include_router(printer_discovery_router)
 app.include_router(tv_dashboard_router)
 app.include_router(tv_keys_router)
 app.include_router(ai_status_router)
+app.include_router(system_status_router)
 app.include_router(vulnerability_router)
 app.include_router(advanced_features_router)
 app.include_router(backup_router)
@@ -1046,6 +1048,14 @@ async def _start_background_jobs():
         logger.info("Alert Engine started (vital devices + Datto watchdogs)")
     except Exception as e:
         logger.error(f"Failed to start Alert Engine: {e}")
+
+    # BLOCCO 0: avviso se il backup notturno non gira (ultimo riuscito > 26 h), alle 9
+    try:
+        import db_backup as _db_backup
+        import asyncio as _aio_bk
+        _aio_bk.create_task(_db_backup.freshness_loop(db))
+    except Exception as e:
+        logger.error(f"Failed to start backup freshness loop: {e}")
 
     # P3.0-B0: riepilogo ping giornaliero + alert risolti oltre 12 mesi, ogni sera 21-23
     try:
