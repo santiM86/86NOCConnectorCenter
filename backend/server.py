@@ -546,6 +546,9 @@ from enterprise_routes import create_enterprise_router
 from deps import get_current_user, audit_logger
 enterprise_router = create_enterprise_router(db, get_current_user, audit_logger)
 app.include_router(enterprise_router)
+from routes.agent_devices import router as agent_devices_router, install_log_masking  # noqa: E402
+app.include_router(agent_devices_router)  # elenco dispositivi per nocui-v5 (token agent in header)
+install_log_masking()
 
 
 # ==================== MIDDLEWARE (order matters: bottom-up in Starlette) ====================

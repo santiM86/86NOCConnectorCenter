@@ -10194,3 +10194,13 @@ Health null è normale HPE (usa i sottosistemi).
 - Marker in tests/ci_marks.py: legacy 181 (saltati ovunque, da riscrivere), preview_data 38 (solo CI), external 20 (ovunque, ARGUS_RUN_EXTERNAL=1 per eseguirli), slow 1.
 - Bug reali corretti: /openapi.json 500 + corpo di rotate-master-key ignorato (security_admin.py), profilo generic senza key, incident_engine KeyError id, connector locations dict>int, /api/clients che cade per un record incompleto.
 - Coda nocui-v5: oggi chiama /api/devices?token=... (token in URL, si aspetta un array: rotto dalla paginazione). Proposta: GET /api/agent/devices con header X-Agent-Token, sola lettura, solo il cliente dell'agent, paginato, campi minimi.
+
+## 2026-12 Main = dc0bee2 (PR #572). Salvataggio "nocui-v5 + rapporto CI": PRONTO PER SALVARE
+- Riallineato a main: deps.py (ARGUS_CONNECTOR_STORAGE) e ci.yml (CORS 127.0.0.1:8001, backend/bin nel PATH) presi da GitHub.
+- Nuovo GET /api/agent/devices (routes/agent_devices.py): header X-Agent-Token (agent_tokens non revocato o api_key cliente), solo il cliente del token, sola lettura, paginato (size default 200, max 500), campi ip/name/status/last_poll_at/latency_ms/device_type. ?token= nell'indirizzo → 400. Riusa get_devices (stesso stato di Panoramica).
+- Log di accesso: ?token= / ?api_key= / ?key= mascherati (MaskTokenFilter su uvicorn.access/error).
+- Vecchio /api/devices?token= non ha mai funzionato (richiede JWT → 403): nessuna compatibilità necessaria.
+- nocui-v5: devices_fetch.go (fetchAllDevices + httpGetJSONHeaders, token in header, scarica tutte le pagine) + devices_test.go (go test ok); GOOS=windows go vet ok.
+- CI: tests/_support/ci_report.py → riepilogo italiano (passati/falliti/saltati per motivo) nella pagina dell'esecuzione e come commento unico aggiornato nella PR (permissions pull-requests: write).
+- Test: tests/test_agent_devices_endpoint.py 4/4.
+- PROSSIMO: BLOCCO 4 sicurezza (salvataggio separato) – incluso togliere memory/test_credentials.md e memory/.tok.txt dal repo.

@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  pull-requests: write  # solo per il commento con il riepilogo dei test
+
 jobs:
   backend:
     # Nome invariato: è il controllo obbligatorio della protezione di main.
@@ -23,9 +27,10 @@ jobs:
       ARGUS_CI: "1"
       MONGO_URL: mongodb://localhost:27017
       DB_NAME: argus_ci
-      CORS_ORIGINS: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:8001
       REACT_APP_BACKEND_URL: http://127.0.0.1:8001
       ARGUS_DATA_DIR: ${{ github.workspace }}/.ci-data
+      ARGUS_CONNECTOR_STORAGE: ${{ github.workspace }}/.ci-data/connector_updates
       ARGUS_TEST_SEED_USERS: "1"
       ARGUS_TEST_SPREAD_IP: "1"
       ARGUS_TEST_ADMIN_EMAIL: ci-admin@argus-test.it
@@ -56,7 +61,9 @@ jobs:
           echo "REACT_APP_BACKEND_URL=$REACT_APP_BACKEND_URL" > frontend/.env
           printf 'MONGO_URL=%s\nDB_NAME=%s\n' "$MONGO_URL" "$DB_NAME" > backend/.env
       - name: Strumenti di backup (mongodump, rclone) come sul server
-        run: bash backend/scripts/install_tools.sh
+        run: |
+          bash backend/scripts/install_tools.sh
+          echo "$GITHUB_WORKSPACE/backend/bin" >> "$GITHUB_PATH"
       - name: Avvio del backend (MongoDB 7 di servizio)
         working-directory: backend
         run: |
@@ -66,6 +73,17 @@ jobs:
       - name: Test backend (pytest)
         working-directory: backend
         run: python -m pytest tests -q -rs -p no:cacheprovider --junitxml=../pytest-ci.xml
+      - name: Riepilogo dei test in italiano (pagina dell'esecuzione e commento nella PR)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f pytest-ci.xml ] || { echo "Nessun rapporto pytest (i test non sono partiti)" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          python backend/tests/_support/ci_report.py pytest-ci.xml > ci-report.md
+          cat ci-report.md >> "$GITHUB_STEP_SUMMARY"
+          { echo "<!-- argus-ci-report -->"; cat ci-report.md; echo; echo "_Esecuzione: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}_"; } > ci-comment.md
+          gh pr comment "$PR" --edit-last --body-file ci-comment.md || gh pr comment "$PR" --body-file ci-comment.md || echo "commento non pubblicato (permessi)"
       - name: Log del backend se qualcosa fallisce
         if: failure()
         run: tail -n 300 backend-ci.log
