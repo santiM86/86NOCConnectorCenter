@@ -89,6 +89,8 @@ async def main():
         (wk / f"argus-202610{d:02d}-0230.archive.gz").write_bytes(b"x")
     os.environ["BACKUP_RCLONE_REMOTE"] = "fake:argus/prod"
     os.environ["PATH"] = f"{shim}:{os.environ['PATH']}"
+    _real_tool = db_backup.tool
+    db_backup.tool = lambda n: str(shim / "rclone") if n == "rclone" else _real_tool(n)
     sent.clear()
     r2 = await db_backup.run_backup(src, now=datetime(2026, 12, 13, 2, 30))  # domenica
     assert len(list(daily.glob("*.archive.gz"))) == 7 and len(list(wk.glob("*.archive.gz"))) == 4

@@ -1,6 +1,4 @@
-"""BLOCCO 0 backup notturno MongoDB (lanciato dal timer systemd alle 02:30).
-  cd /home/arslan/86NOCConnectorCenter/backend && venv/bin/python scripts/backup_mongo.py
-"""
+"""Compatibilita' con il vecchio timer systemd: se il backup e' attivo da Impostazioni > Backup non fa nulla."""
 import asyncio
 import os
 import sys
@@ -17,7 +15,13 @@ import db_backup  # noqa: E402
 
 async def main() -> int:
     db = AsyncIOMotorClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
-    r = await db_backup.run_backup(db)
+    if (await db_backup.load_settings(db)).get("enabled"):
+        print("Backup pianificato da ARGUS (Impostazioni > Backup): niente da fare")  # vecchio timer systemd innocuo
+        return 0
+    r = await db_backup.run_locked(db, "backup")
+    if r is None:
+        print("Backup gia' in corso")
+        return 0
     if r["ok"]:
         print(f"OK {r['file']} {db_backup.human(r['size_bytes'])} in {r['duration_s']} s" + (f" | AVVISO: {r['warning']}" if r["warning"] else ""))
         return 0
